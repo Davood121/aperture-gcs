@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use mavlink::dialects::ardupilotmega::{
     COMMAND_LONG_DATA, HEARTBEAT_DATA, MavAutopilot, MavCmd, MavMessage, MavModeFlag, MavState,
-    MavType,
+    MavType, REQUEST_DATA_STREAM_DATA,
 };
 use mavlink::{AsyncMavConnection, MavFrame, MavHeader, MavlinkVersion};
 use tokio::sync::{RwLock, mpsc, watch};
@@ -221,6 +221,22 @@ async fn run_connection_loop(
                                     if header.system_id == 255 {
                                         continue;
                                     }
+                                    let is_new_vehicle = {
+                                        let map = vehicles.read().await;
+                                        !map.contains_key(&header.system_id)
+                                    };
+                                    if is_new_vehicle {
+                                        let req = MavMessage::REQUEST_DATA_STREAM(
+                                            REQUEST_DATA_STREAM_DATA {
+                                                target_system: header.system_id,
+                                                target_component: header.component_id,
+                                                req_stream_id: 0,
+                                                req_message_rate: 10,
+                                                start_stop: 1,
+                                            },
+                                        );
+                                        let _ = conn.send(&gcs_header, &req).await;
+                                    }
                                     let raw_bytes = serialize_frame(header, &msg);
                                     tlog.record_packet(&raw_bytes).await;
                                     update_vehicle_state(&vehicles, header, &msg, &tlog).await;
@@ -264,9 +280,9 @@ fn serialize_frame(header: MavHeader, msg: &MavMessage) -> Vec<u8> {
         msg: msg.clone(),
         protocol_version: MavlinkVersion::V2,
     };
-    let mut buf = Vec::with_capacity(280);
-    let _ = frame.ser(&mut buf);
-    buf
+    let mut buf = [0u8; 280];
+    let len = frame.ser(&mut buf);
+    buf[..len].to_vec()
 }
 
 async fn update_vehicle_state(
