@@ -12,9 +12,12 @@
   "app": {
     "windows": [
       {
-        "title": "aperture-gcs",
-        "width": 800,
-        "height": 600
+        "title": "Aperture GCS",
+        "width": 1920,
+        "height": 1080,
+        "minWidth": 1280,
+        "minHeight": 720,
+        "backgroundColor": "#070b12"
       }
     ],
     "security": {
