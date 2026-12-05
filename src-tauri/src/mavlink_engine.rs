@@ -1,0 +1,479 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use mavlink::dialects::ardupilotmega::{
+    COMMAND_LONG_DATA, HEARTBEAT_DATA, MavAutopilot, MavCmd, MavMessage, MavModeFlag, MavState,
+    MavType,
+};
+use mavlink::{AsyncMavConnection, MavFrame, MavHeader, MavlinkVersion};
+use tokio::sync::{RwLock, mpsc, watch};
+
+use crate::tlog_recorder::TlogRecorder;
+
+#[derive(Debug, Clone)]
+pub enum OutboundCommand {
+    Arm { system_id: u8, arm: bool },
+    SetMode { system_id: u8, mode: String },
+    Takeoff { system_id: u8, altitude_m: f32 },
+    Land { system_id: u8 },
+    ReturnToLaunch { system_id: u8 },
+}
+
+#[derive(Debug, Clone)]
+pub struct VehicleRawState {
+    pub system_id: u8,
+    pub component_id: u8,
+    pub last_seen: Instant,
+    pub timed_out: bool,
+    pub lat: f64,
+    pub lon: f64,
+    pub alt_msl: f32,
+    pub alt_relative: f32,
+    pub roll: f32,
+    pub pitch: f32,
+    pub yaw: f32,
+    pub groundspeed: f32,
+    pub battery_voltage: f32,
+    pub battery_remaining: f32,
+    pub satellites: u8,
+    pub fix_type: u8,
+    pub flight_mode: String,
+    pub armed: bool,
+    pub motor_outputs: [u16; 8],
+    pub ekf_healthy: bool,
+    pub vibe_x: f32,
+    pub vibe_y: f32,
+    pub vibe_z: f32,
+    pub packets_last_window: u32,
+    pub last_status_text: Option<String>,
+}
+
+impl VehicleRawState {
+    pub fn new(system_id: u8, component_id: u8) -> Self {
+        Self {
+            system_id,
+            component_id,
+            last_seen: Instant::now(),
+            timed_out: false,
+            lat: 0.0,
+            lon: 0.0,
+            alt_msl: 0.0,
+            alt_relative: 0.0,
+            roll: 0.0,
+            pitch: 0.0,
+            yaw: 0.0,
+            groundspeed: 0.0,
+            battery_voltage: 0.0,
+            battery_remaining: 100.0,
+            satellites: 0,
+            fix_type: 0,
+            flight_mode: "UNKNOWN".to_string(),
+            armed: false,
+            motor_outputs: [0; 8],
+            ekf_healthy: true,
+            vibe_x: 0.0,
+            vibe_y: 0.0,
+            vibe_z: 0.0,
+            packets_last_window: 0,
+            last_status_text: None,
+        }
+    }
+}
+
+pub type VehicleStateMap = Arc<RwLock<HashMap<u8, VehicleRawState>>>;
+
+pub struct MavlinkEngineHandle {
+    pub cmd_tx: mpsc::Sender<OutboundCommand>,
+    stop_tx: watch::Sender<bool>,
+}
+
+impl MavlinkEngineHandle {
+    pub fn stop(&self) {
+        let _ = self.stop_tx.send(true);
+    }
+}
+
+pub fn list_available_serial_ports() -> Result<Vec<String>, String> {
+    let ports = serialport::available_ports()
+        .map_err(|e| format!("failed to enumerate serial ports: {e}"))?;
+    Ok(ports.into_iter().map(|p| p.port_name).collect())
+}
+
+pub fn start_mavlink_engine(
+    link_type: String,
+    address: String,
+    vehicles: VehicleStateMap,
+    agg_tx: mpsc::Sender<MavMessage>,
+    tlog: Arc<TlogRecorder>,
+) -> MavlinkEngineHandle {
+    let (cmd_tx, cmd_rx) = mpsc::channel::<OutboundCommand>(64);
+    let (stop_tx, stop_rx) = watch::channel(false);
+
+    let normalized_addr = normalize_address(&link_type, &address);
+    let is_serial = link_type.eq_ignore_ascii_case("serial");
+
+    tokio::spawn(async move {
+        run_connection_loop(
+            normalized_addr,
+            is_serial,
+            vehicles,
+            agg_tx,
+            cmd_rx,
+            stop_rx,
+            tlog,
+        )
+        .await;
+    });
+
+    MavlinkEngineHandle { cmd_tx, stop_tx }
+}
+
+fn normalize_address(link_type: &str, address: &str) -> String {
+    let trimmed = address.trim();
+    if link_type.eq_ignore_ascii_case("serial") {
+        if trimmed.starts_with("serial:") {
+            trimmed.to_string()
+        } else if trimmed.contains(':') {
+            format!("serial:{trimmed}")
+        } else {
+            format!("serial:{trimmed}:57600")
+        }
+    } else if trimmed.starts_with("udpin:")
+        || trimmed.starts_with("udpout:")
+        || trimmed.starts_with("tcpin:")
+        || trimmed.starts_with("tcpout:")
+    {
+        trimmed.to_string()
+    } else if let Ok(port) = trimmed.parse::<u16>() {
+        format!("udpin:0.0.0.0:{port}")
+    } else if trimmed.is_empty() {
+        "udpin:0.0.0.0:14550".to_string()
+    } else {
+        format!("udpin:{trimmed}")
+    }
+}
+
+async fn run_connection_loop(
+    address: String,
+    is_serial: bool,
+    vehicles: VehicleStateMap,
+    agg_tx: mpsc::Sender<MavMessage>,
+    mut cmd_rx: mpsc::Receiver<OutboundCommand>,
+    mut stop_rx: watch::Receiver<bool>,
+    tlog: Arc<TlogRecorder>,
+) {
+    let mut backoff_secs = 1u64;
+
+    loop {
+        if *stop_rx.borrow() {
+            break;
+        }
+
+        match mavlink::connect_async::<MavMessage>(&address).await {
+            Ok(conn) => {
+                backoff_secs = 1;
+                let conn: Arc<Box<dyn AsyncMavConnection<MavMessage> + Sync + Send>> =
+                    Arc::new(conn);
+
+                let gcs_header = MavHeader {
+                    system_id: 255,
+                    component_id: 190,
+                    sequence: 0,
+                };
+
+                let mut hb_interval = tokio::time::interval(Duration::from_secs(1));
+                let mut timeout_interval = tokio::time::interval(Duration::from_millis(500));
+
+                loop {
+                    tokio::select! {
+                        _ = stop_rx.changed() => {
+                            if *stop_rx.borrow() {
+                                return;
+                            }
+                        }
+                        _ = hb_interval.tick() => {
+                            let hb = MavMessage::HEARTBEAT(HEARTBEAT_DATA {
+                                custom_mode: 0,
+                                mavtype: MavType::MAV_TYPE_GCS,
+                                autopilot: MavAutopilot::MAV_AUTOPILOT_INVALID,
+                                base_mode: MavModeFlag::empty(),
+                                system_status: MavState::MAV_STATE_ACTIVE,
+                                mavlink_version: 3,
+                            });
+                            let _ = conn.send(&gcs_header, &hb).await;
+                        }
+                        _ = timeout_interval.tick() => {
+                            let mut map = vehicles.write().await;
+                            for state in map.values_mut() {
+                                if state.last_seen.elapsed() > Duration::from_secs(3) {
+                                    state.timed_out = true;
+                                }
+                            }
+                        }
+                        Some(cmd) = cmd_rx.recv() => {
+                            let msg = build_command_message(cmd);
+                            let _ = conn.send(&gcs_header, &msg).await;
+                        }
+                        recv_res = conn.recv() => {
+                            match recv_res {
+                                Ok((header, msg)) => {
+                                    if header.system_id == 255 {
+                                        continue;
+                                    }
+                                    let raw_bytes = serialize_frame(header, &msg);
+                                    tlog.record_packet(&raw_bytes).await;
+                                    update_vehicle_state(&vehicles, header, &msg, &tlog).await;
+                                    let _ = agg_tx.try_send(msg);
+                                }
+                                Err(_) => {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Err(_) => {
+                if !is_serial {
+                    // For UDP bind failure, still retry with short backoff
+                }
+            }
+        }
+
+        if *stop_rx.borrow() {
+            break;
+        }
+
+        let sleep_dur = Duration::from_secs(backoff_secs);
+        tokio::select! {
+            _ = tokio::time::sleep(sleep_dur) => {}
+            _ = stop_rx.changed() => {
+                if *stop_rx.borrow() {
+                    break;
+                }
+            }
+        }
+        backoff_secs = (backoff_secs * 2).min(30);
+    }
+}
+
+fn serialize_frame(header: MavHeader, msg: &MavMessage) -> Vec<u8> {
+    let frame = MavFrame {
+        header,
+        msg: msg.clone(),
+        protocol_version: MavlinkVersion::V2,
+    };
+    let mut buf = Vec::with_capacity(280);
+    let _ = frame.ser(&mut buf);
+    buf
+}
+
+async fn update_vehicle_state(
+    vehicles: &VehicleStateMap,
+    header: MavHeader,
+    msg: &MavMessage,
+    tlog: &Arc<TlogRecorder>,
+) {
+    let mut map = vehicles.write().await;
+    let entry = map
+        .entry(header.system_id)
+        .or_insert_with(|| VehicleRawState::new(header.system_id, header.component_id));
+
+    entry.component_id = header.component_id;
+    entry.last_seen = Instant::now();
+    entry.timed_out = false;
+    entry.packets_last_window = entry.packets_last_window.saturating_add(1);
+
+    match msg {
+        MavMessage::HEARTBEAT(hb) => {
+            let was_armed = entry.armed;
+            let now_armed = hb
+                .base_mode
+                .contains(MavModeFlag::MAV_MODE_FLAG_SAFETY_ARMED);
+            entry.armed = now_armed;
+            entry.flight_mode = copter_mode_name(hb.custom_mode);
+            if was_armed && !now_armed {
+                tlog.flush().await;
+            }
+        }
+        MavMessage::ATTITUDE(att) => {
+            entry.roll = att.roll.to_degrees();
+            entry.pitch = att.pitch.to_degrees();
+            let yaw_deg = att.yaw.to_degrees();
+            entry.yaw = if yaw_deg < 0.0 {
+                yaw_deg + 360.0
+            } else {
+                yaw_deg
+            };
+        }
+        MavMessage::GLOBAL_POSITION_INT(pos) => {
+            entry.lat = pos.lat as f64 / 1e7;
+            entry.lon = pos.lon as f64 / 1e7;
+            entry.alt_msl = pos.alt as f32 / 1000.0;
+            entry.alt_relative = pos.relative_alt as f32 / 1000.0;
+        }
+        MavMessage::SYS_STATUS(sys) => {
+            if sys.voltage_battery != u16::MAX {
+                entry.battery_voltage = sys.voltage_battery as f32 / 1000.0;
+            }
+            if sys.battery_remaining >= 0 {
+                entry.battery_remaining = sys.battery_remaining as f32;
+            }
+        }
+        MavMessage::VFR_HUD(hud) => {
+            entry.groundspeed = hud.groundspeed;
+        }
+        MavMessage::SERVO_OUTPUT_RAW(servo) => {
+            entry.motor_outputs = [
+                servo.servo1_raw,
+                servo.servo2_raw,
+                servo.servo3_raw,
+                servo.servo4_raw,
+                servo.servo5_raw,
+                servo.servo6_raw,
+                servo.servo7_raw,
+                servo.servo8_raw,
+            ];
+        }
+        MavMessage::GPS_RAW_INT(gps) => {
+            entry.satellites = gps.satellites_visible;
+            entry.fix_type = gps.fix_type as u8;
+        }
+        MavMessage::EKF_STATUS_REPORT(ekf) => {
+            entry.ekf_healthy = ekf.velocity_variance < 1.0
+                && ekf.pos_horiz_variance < 1.0
+                && ekf.pos_vert_variance < 1.0;
+        }
+        MavMessage::VIBRATION(vibe) => {
+            entry.vibe_x = vibe.vibration_x;
+            entry.vibe_y = vibe.vibration_y;
+            entry.vibe_z = vibe.vibration_z;
+        }
+        MavMessage::STATUSTEXT(st) => {
+            let text = st
+                .text
+                .to_str()
+                .unwrap_or("")
+                .trim_end_matches('\0')
+                .to_string();
+            if !text.is_empty() {
+                entry.last_status_text = Some(text);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn build_command_message(cmd: OutboundCommand) -> MavMessage {
+    match cmd {
+        OutboundCommand::Arm { system_id, arm } => MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+            target_system: system_id,
+            target_component: 1,
+            command: MavCmd::MAV_CMD_COMPONENT_ARM_DISARM,
+            confirmation: 0,
+            param1: if arm { 1.0 } else { 0.0 },
+            param2: 0.0,
+            param3: 0.0,
+            param4: 0.0,
+            param5: 0.0,
+            param6: 0.0,
+            param7: 0.0,
+        }),
+        OutboundCommand::SetMode { system_id, mode } => {
+            let custom_mode = copter_mode_id(&mode) as f32;
+            MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+                target_system: system_id,
+                target_component: 1,
+                command: MavCmd::MAV_CMD_DO_SET_MODE,
+                confirmation: 0,
+                param1: MavModeFlag::MAV_MODE_FLAG_CUSTOM_MODE_ENABLED.bits() as f32,
+                param2: custom_mode,
+                param3: 0.0,
+                param4: 0.0,
+                param5: 0.0,
+                param6: 0.0,
+                param7: 0.0,
+            })
+        }
+        OutboundCommand::Takeoff {
+            system_id,
+            altitude_m,
+        } => MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+            target_system: system_id,
+            target_component: 1,
+            command: MavCmd::MAV_CMD_NAV_TAKEOFF,
+            confirmation: 0,
+            param1: 0.0,
+            param2: 0.0,
+            param3: 0.0,
+            param4: 0.0,
+            param5: 0.0,
+            param6: 0.0,
+            param7: altitude_m,
+        }),
+        OutboundCommand::Land { system_id } => MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+            target_system: system_id,
+            target_component: 1,
+            command: MavCmd::MAV_CMD_NAV_LAND,
+            confirmation: 0,
+            param1: 0.0,
+            param2: 0.0,
+            param3: 0.0,
+            param4: 0.0,
+            param5: 0.0,
+            param6: 0.0,
+            param7: 0.0,
+        }),
+        OutboundCommand::ReturnToLaunch { system_id } => {
+            MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+                target_system: system_id,
+                target_component: 1,
+                command: MavCmd::MAV_CMD_NAV_RETURN_TO_LAUNCH,
+                confirmation: 0,
+                param1: 0.0,
+                param2: 0.0,
+                param3: 0.0,
+                param4: 0.0,
+                param5: 0.0,
+                param6: 0.0,
+                param7: 0.0,
+            })
+        }
+    }
+}
+
+fn copter_mode_id(mode: &str) -> u32 {
+    match mode.trim().to_uppercase().as_str() {
+        "STABILIZE" => 0,
+        "ACRO" => 1,
+        "ALT_HOLD" => 2,
+        "AUTO" => 3,
+        "GUIDED" => 4,
+        "LOITER" => 5,
+        "RTL" => 6,
+        "CIRCLE" => 7,
+        "LAND" => 9,
+        "POSHOLD" => 16,
+        "BRAKE" => 17,
+        _ => 4,
+    }
+}
+
+fn copter_mode_name(custom_mode: u32) -> String {
+    match custom_mode {
+        0 => "STABILIZE",
+        1 => "ACRO",
+        2 => "ALT_HOLD",
+        3 => "AUTO",
+        4 => "GUIDED",
+        5 => "LOITER",
+        6 => "RTL",
+        7 => "CIRCLE",
+        9 => "LAND",
+        16 => "POSHOLD",
+        17 => "BRAKE",
+        _ => "CUSTOM",
+    }
+    .to_string()
+}
