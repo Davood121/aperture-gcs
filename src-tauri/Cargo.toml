@@ -20,8 +20,18 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
+tauri-plugin-serialplugin = "4.2.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+mavlink = { version = "0.18", features = ["dialect-ardupilotmega", "tokio", "mav2-message-signing"] }
+futures = "0.3"
+tokio = { version = "1.54.1", features = ["full"] }
+serialport = "4.10.1"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+chrono = { version = "0.4.45", features = ["serde"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+ort = "2.0.0-rc.15"
+rodio = "0.23.0"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
