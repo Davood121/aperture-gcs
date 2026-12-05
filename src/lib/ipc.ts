@@ -138,13 +138,40 @@ export const api = {
     invoke<MissionCard[]>("load_missions"),
   getManifest: (): Promise<ConfigManifest | null> =>
     invoke<ConfigManifest | null>("get_manifest"),
+  startMavlinkConnection: (
+    linkType: string,
+    address: string
+  ): Promise<void> =>
+    invoke<void>("start_mavlink_connection", { linkType, address }),
+  stopMavlinkConnection: (): Promise<void> =>
+    invoke<void>("stop_mavlink_connection"),
+  listSerialPorts: (): Promise<string[]> =>
+    invoke<string[]>("list_serial_ports"),
+  armVehicle: (systemId: number): Promise<void> =>
+    invoke<void>("arm_vehicle", { systemId }),
+  setFlightMode: (systemId: number, mode: string): Promise<void> =>
+    invoke<void>("set_flight_mode", { systemId, mode }),
+  takeoff: (systemId: number, altitudeM: number): Promise<void> =>
+    invoke<void>("takeoff", { systemId, altitudeM }),
+  land: (systemId: number): Promise<void> =>
+    invoke<void>("land", { systemId }),
+  returnToLaunch: (systemId: number): Promise<void> =>
+    invoke<void>("return_to_launch", { systemId }),
+  replayTlog: (path: string, speedMultiplier: number): Promise<void> =>
+    invoke<void>("replay_tlog", { path, speedMultiplier }),
 };
 
 export const events = {
+  onTelemetry: (
+    handler: (snapshot: TelemetrySnapshot) => void
+  ): Promise<UnlistenFn> =>
+    listen<TelemetrySnapshot>("telemetry_update", (event) => {
+      handler(event.payload);
+    }),
   onTelemetrySnapshot: (
     handler: (snapshot: TelemetrySnapshot) => void
   ): Promise<UnlistenFn> =>
-    listen<TelemetrySnapshot>("telemetry_snapshot", (event) => {
+    listen<TelemetrySnapshot>("telemetry_update", (event) => {
       handler(event.payload);
     }),
 };

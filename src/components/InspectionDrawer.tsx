@@ -1,6 +1,9 @@
+import { useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { api } from "../lib/ipc";
 import { useGcsStore } from "../store/gcsStore";
 
-function PrimaryFlightDisplay({
+export function PfdHud({
   roll,
   pitch,
   yaw,
@@ -22,7 +25,7 @@ function PrimaryFlightDisplay({
           Primary Flight Display
         </span>
         <span className="text-[10px] font-mono text-cyan-300">
-          HDG {Math.round(yaw)}°
+          HDG {Math.round(yaw)}° · R {roll.toFixed(1)}° · P {pitch.toFixed(1)}°
         </span>
       </div>
 
@@ -37,21 +40,18 @@ function PrimaryFlightDisplay({
         </defs>
 
         <g clipPath="url(#pfd-clip)">
-          <g transform={`translate(120, 70) rotate(${-roll}) translate(0, ${pitchOffset})`}>
-            {/* Sky */}
+          <g
+            transform={`translate(120, 70) rotate(${-roll}) translate(0, ${pitchOffset})`}
+          >
             <rect x="-200" y="-200" width="400" height="200" fill="#0c2d48" />
-            {/* Ground */}
             <rect x="-200" y="0" width="400" height="200" fill="#2b1e16" />
-            {/* Horizon line */}
             <line x1="-200" y1="0" x2="200" y2="0" stroke="#e2e8f0" strokeWidth="1.5" />
-            {/* Pitch ladder */}
             <line x1="-28" y1="-20" x2="28" y2="-20" stroke="#94a3b8" strokeWidth="1" />
             <line x1="-18" y1="-10" x2="18" y2="-10" stroke="#94a3b8" strokeWidth="1" />
             <line x1="-18" y1="10" x2="18" y2="10" stroke="#94a3b8" strokeWidth="1" />
             <line x1="-28" y1="20" x2="28" y2="20" stroke="#94a3b8" strokeWidth="1" />
           </g>
 
-          {/* Fixed Aircraft Reference */}
           <path
             d="M96 70 H112 L116 75 M144 70 H128 L124 75"
             fill="none"
@@ -61,14 +61,43 @@ function PrimaryFlightDisplay({
           />
           <circle cx="120" cy="70" r="2" fill="#22d3ee" />
 
-          {/* Speed & Altitude Tapes */}
-          <rect x="6" y="48" width="42" height="24" rx="4" fill="rgba(2,6,23,0.8)" stroke="#334155" />
-          <text x="27" y="64" textAnchor="middle" fill="#e2e8f0" fontSize="10" fontFamily="monospace">
+          <rect
+            x="6"
+            y="48"
+            width="46"
+            height="24"
+            rx="4"
+            fill="rgba(2,6,23,0.8)"
+            stroke="#334155"
+          />
+          <text
+            x="29"
+            y="64"
+            textAnchor="middle"
+            fill="#e2e8f0"
+            fontSize="10"
+            fontFamily="monospace"
+          >
             {groundspeed.toFixed(1)}m/s
           </text>
 
-          <rect x="192" y="48" width="42" height="24" rx="4" fill="rgba(2,6,23,0.8)" stroke="#334155" />
-          <text x="213" y="64" textAnchor="middle" fill="#22d3ee" fontSize="10" fontFamily="monospace">
+          <rect
+            x="188"
+            y="48"
+            width="46"
+            height="24"
+            rx="4"
+            fill="rgba(2,6,23,0.8)"
+            stroke="#334155"
+          />
+          <text
+            x="211"
+            y="64"
+            textAnchor="middle"
+            fill="#22d3ee"
+            fontSize="10"
+            fontFamily="monospace"
+          >
             {altRel.toFixed(1)}m
           </text>
         </g>
@@ -77,30 +106,99 @@ function PrimaryFlightDisplay({
   );
 }
 
+export function EscBars({
+  motorOutputs,
+}: {
+  motorOutputs: [number, number, number, number, number, number, number, number];
+}) {
+  return (
+    <div className="rounded-xl bg-slate-900/75 border border-slate-800/90 p-3">
+      <div className="flex items-center justify-between mb-2.5">
+        <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
+          ESC / Motor Outputs
+        </span>
+        <span className="text-[10px] font-mono text-slate-500">PWM µs</span>
+      </div>
+
+      <div className="space-y-2">
+        {motorOutputs.map((pwm, idx) => {
+          const pct =
+            pwm <= 1000
+              ? 0
+              : Math.min(100, Math.max(0, ((pwm - 1000) / 1000) * 100));
+          return (
+            <div key={idx} className="flex items-center gap-2">
+              <span className="w-7 text-[10px] font-mono text-slate-400">
+                M{idx + 1}
+              </span>
+              <div className="flex-1 h-2 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+              <span className="w-10 text-right text-[10px] font-mono text-slate-300">
+                {pwm}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function InspectionDrawer() {
-  const { mockVehicles, selectedVehicleId, drawerOpen, setDrawerOpen } =
-    useGcsStore();
-  const vehicle =
-    mockVehicles.find((v) => v.id === selectedVehicleId) ?? mockVehicles[0];
+  const { liveVehicles, mockVehicles, selectedVehicleId, drawerOpen, setDrawerOpen } =
+    useGcsStore(
+      useShallow((s) => ({
+        liveVehicles: s.liveVehicles,
+        mockVehicles: s.mockVehicles,
+        selectedVehicleId: s.selectedVehicleId,
+        drawerOpen: s.drawerOpen,
+        setDrawerOpen: s.setDrawerOpen,
+      }))
+    );
 
-  if (!drawerOpen || !vehicle) return null;
+  const [cmdError, setCmdError] = useState<string | null>(null);
 
-  const { telemetry } = vehicle;
+  const live =
+    liveVehicles.find((v) => v.id === selectedVehicleId) ?? liveVehicles[0];
+  const fallback = mockVehicles[0]?.telemetry;
+  const telemetry = live ?? fallback;
+
+  if (!drawerOpen || !telemetry) return null;
+
+  const sysId = telemetry.id;
+  const runCmd = async (fn: () => Promise<void>) => {
+    setCmdError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setCmdError(String(e));
+    }
+  };
 
   return (
-    <aside className="w-84 shrink-0 border-l border-cyan-500/20 bg-slate-950/75 backdrop-blur-xl p-4 flex flex-col gap-4 z-20 overflow-y-auto">
+    <aside className="w-84 shrink-0 border-l border-cyan-500/20 bg-slate-950/75 backdrop-blur-xl p-4 flex flex-col gap-3.5 z-20 overflow-y-auto">
       <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
         <div>
           <div className="flex items-center gap-2">
             <span className="text-sm font-semibold text-slate-100">
-              {vehicle.callsign}
+              {live ? `SYSID ${sysId}` : "APER-01 (OFFLINE)"}
             </span>
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-              {telemetry.flight_mode}
+            <span
+              className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                telemetry.armed
+                  ? "bg-rose-500/15 text-rose-300 border-rose-500/35"
+                  : "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+              }`}
+            >
+              {telemetry.flight_mode} {telemetry.armed ? "· ARMED" : ""}
             </span>
           </div>
           <p className="text-[11px] text-slate-400 mt-0.5">
-            {vehicle.role} · SYSID {vehicle.id}
+            ALT {telemetry.alt_relative.toFixed(1)}m · {telemetry.groundspeed.toFixed(1)} m/s
           </p>
         </div>
         <button
@@ -112,7 +210,7 @@ export function InspectionDrawer() {
         </button>
       </div>
 
-      <PrimaryFlightDisplay
+      <PfdHud
         roll={telemetry.roll}
         pitch={telemetry.pitch}
         yaw={telemetry.yaw}
@@ -120,53 +218,68 @@ export function InspectionDrawer() {
         groundspeed={telemetry.groundspeed}
       />
 
+      {/* Quick Flight Command Bar */}
+      <div className="grid grid-cols-5 gap-1.5">
+        <button
+          type="button"
+          onClick={() => void runCmd(() => api.setFlightMode(sysId, "GUIDED"))}
+          className="py-1.5 rounded text-[10px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
+        >
+          GUIDED
+        </button>
+        <button
+          type="button"
+          onClick={() => void runCmd(() => api.armVehicle(sysId))}
+          className="py-1.5 rounded text-[10px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/35 cursor-pointer"
+        >
+          ARM
+        </button>
+        <button
+          type="button"
+          onClick={() => void runCmd(() => api.takeoff(sysId, 10))}
+          className="py-1.5 rounded text-[10px] font-semibold bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/35 cursor-pointer"
+        >
+          T/O 10m
+        </button>
+        <button
+          type="button"
+          onClick={() => void runCmd(() => api.land(sysId))}
+          className="py-1.5 rounded text-[10px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
+        >
+          LAND
+        </button>
+        <button
+          type="button"
+          onClick={() => void runCmd(() => api.returnToLaunch(sysId))}
+          className="py-1.5 rounded text-[10px] font-semibold bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/35 cursor-pointer"
+        >
+          RTL
+        </button>
+      </div>
+
+      {cmdError && (
+        <div className="text-[11px] font-mono text-rose-300 bg-rose-950/50 border border-rose-500/30 rounded px-2.5 py-1.5">
+          {cmdError}
+        </div>
+      )}
+
       {/* Quick Telemetry Grid */}
       <div className="grid grid-cols-2 gap-2">
         <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-2.5">
           <div className="text-[10px] uppercase text-slate-400">Battery</div>
           <div className="text-sm font-mono font-semibold text-amber-300 mt-0.5">
-            {telemetry.battery_voltage.toFixed(1)}V · {telemetry.battery_remaining}%
+            {telemetry.battery_voltage.toFixed(1)}V · {Math.round(telemetry.battery_remaining)}%
           </div>
         </div>
         <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-2.5">
-          <div className="text-[10px] uppercase text-slate-400">EKF / Vibe</div>
+          <div className="text-[10px] uppercase text-slate-400">EKF / GPS</div>
           <div className="text-sm font-mono font-semibold text-emerald-300 mt-0.5">
-            {telemetry.ekf_healthy ? "NOMINAL" : "DEGRADED"}
+            {telemetry.ekf_healthy ? "NOMINAL" : "DEGRADED"} · {telemetry.satellites} SAT
           </div>
         </div>
       </div>
 
-      {/* ESC / Motor Output Bars */}
-      <div className="rounded-xl bg-slate-900/75 border border-slate-800/90 p-3">
-        <div className="flex items-center justify-between mb-2.5">
-          <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
-            ESC / Motor Outputs
-          </span>
-          <span className="text-[10px] font-mono text-slate-500">PWM µs</span>
-        </div>
-
-        <div className="space-y-2">
-          {telemetry.motor_outputs.map((pwm, idx) => {
-            const pct = pwm === 0 ? 0 : Math.min(100, Math.max(0, ((pwm - 1000) / 1000) * 100));
-            return (
-              <div key={idx} className="flex items-center gap-2">
-                <span className="w-7 text-[10px] font-mono text-slate-400">
-                  M{idx + 1}
-                </span>
-                <div className="flex-1 h-2 rounded-full bg-slate-800 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all"
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
-                <span className="w-10 text-right text-[10px] font-mono text-slate-300">
-                  {pwm}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+      <EscBars motorOutputs={telemetry.motor_outputs} />
     </aside>
   );
 }

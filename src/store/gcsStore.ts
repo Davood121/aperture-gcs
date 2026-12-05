@@ -2,6 +2,7 @@ import { create } from "zustand";
 import {
   api,
   type MissionCard,
+  type TelemetryAlert,
   type TelemetrySnapshot,
   type Vehicle,
   type VehicleTelemetry,
@@ -23,77 +24,23 @@ const INITIAL_MOCK_MARKERS: MockVehicleMarker[] = [
       id: 1,
       lat: 37.6213,
       lon: -122.379,
-      alt_msl: 142.5,
-      alt_relative: 68.2,
-      roll: -4.2,
-      pitch: 2.8,
-      yaw: 48,
-      groundspeed: 14.6,
-      battery_voltage: 23.4,
-      battery_remaining: 84,
-      satellites: 18,
-      fix_type: 3,
-      flight_mode: "AUTO",
-      armed: true,
-      motor_outputs: [1520, 1540, 1510, 1535, 0, 0, 0, 0],
+      alt_msl: 0,
+      alt_relative: 0,
+      roll: 0,
+      pitch: 0,
+      yaw: 0,
+      groundspeed: 0,
+      battery_voltage: 0,
+      battery_remaining: 0,
+      satellites: 0,
+      fix_type: 0,
+      flight_mode: "DISCONNECTED",
+      armed: false,
+      motor_outputs: [0, 0, 0, 0, 0, 0, 0, 0],
       ekf_healthy: true,
-      vibe_x: 1.2,
-      vibe_y: 1.4,
-      vibe_z: 2.1,
-    },
-  },
-  {
-    id: 2,
-    callsign: "APER-02",
-    role: "Mapper",
-    telemetry: {
-      id: 2,
-      lat: 37.6258,
-      lon: -122.3712,
-      alt_msl: 165.0,
-      alt_relative: 90.7,
-      roll: 1.5,
-      pitch: -1.1,
-      yaw: 132,
-      groundspeed: 11.2,
-      battery_voltage: 22.8,
-      battery_remaining: 76,
-      satellites: 16,
-      fix_type: 3,
-      flight_mode: "GUIDED",
-      armed: true,
-      motor_outputs: [1480, 1495, 1475, 1490, 0, 0, 0, 0],
-      ekf_healthy: true,
-      vibe_x: 0.9,
-      vibe_y: 1.1,
-      vibe_z: 1.8,
-    },
-  },
-  {
-    id: 3,
-    callsign: "APER-03",
-    role: "Relay",
-    telemetry: {
-      id: 3,
-      lat: 37.6182,
-      lon: -122.3854,
-      alt_msl: 190.4,
-      alt_relative: 116.1,
-      roll: 0.4,
-      pitch: 0.7,
-      yaw: 275,
-      groundspeed: 4.8,
-      battery_voltage: 24.1,
-      battery_remaining: 91,
-      satellites: 19,
-      fix_type: 3,
-      flight_mode: "LOITER",
-      armed: true,
-      motor_outputs: [1410, 1415, 1408, 1412, 1390, 1395, 0, 0],
-      ekf_healthy: true,
-      vibe_x: 0.7,
-      vibe_y: 0.8,
-      vibe_z: 1.3,
+      vibe_x: 0,
+      vibe_y: 0,
+      vibe_z: 0,
     },
   },
 ];
@@ -147,15 +94,22 @@ interface GcsState {
   dbVehicles: Vehicle[];
   dbLoaded: boolean;
   mockVehicles: MockVehicleMarker[];
+  liveVehicles: VehicleTelemetry[];
   mockMissions: MissionCard[];
   selectedVehicleId: number;
   drawerOpen: boolean;
+  connectionModalOpen: boolean;
+  connected: boolean;
+  connectionLabel: string;
   linkQuality: number;
-  alertsCount: number;
+  activeAlerts: TelemetryAlert[];
   lastTelemetry: TelemetrySnapshot | null;
   initFromBackend: () => Promise<void>;
   selectVehicle: (id: number) => void;
   setDrawerOpen: (open: boolean) => void;
+  setConnectionModalOpen: (open: boolean) => void;
+  connectLink: (linkType: string, address: string) => Promise<void>;
+  disconnectLink: () => Promise<void>;
   createMockMission: () => void;
   applyTelemetrySnapshot: (snapshot: TelemetrySnapshot) => void;
 }
@@ -164,11 +118,15 @@ export const useGcsStore = create<GcsState>((set, get) => ({
   dbVehicles: [],
   dbLoaded: false,
   mockVehicles: INITIAL_MOCK_MARKERS,
+  liveVehicles: [],
   mockMissions: INITIAL_MOCK_MISSIONS,
   selectedVehicleId: 1,
   drawerOpen: true,
-  linkQuality: 96,
-  alertsCount: 0,
+  connectionModalOpen: false,
+  connected: false,
+  connectionLabel: "OFFLINE",
+  linkQuality: 0,
+  activeAlerts: [],
   lastTelemetry: null,
 
   initFromBackend: async () => {
@@ -184,6 +142,26 @@ export const useGcsStore = create<GcsState>((set, get) => ({
   selectVehicle: (id) => set({ selectedVehicleId: id, drawerOpen: true }),
 
   setDrawerOpen: (open) => set({ drawerOpen: open }),
+
+  setConnectionModalOpen: (open) => set({ connectionModalOpen: open }),
+
+  connectLink: async (linkType, address) => {
+    await api.startMavlinkConnection(linkType, address);
+    set({
+      connected: true,
+      connectionLabel: `${linkType.toUpperCase()} ${address}`,
+      connectionModalOpen: false,
+    });
+  },
+
+  disconnectLink: async () => {
+    await api.stopMavlinkConnection();
+    set({
+      connected: false,
+      connectionLabel: "OFFLINE",
+      linkQuality: 0,
+    });
+  },
 
   createMockMission: () => {
     const count = get().mockMissions.length + 1;
@@ -205,9 +183,15 @@ export const useGcsStore = create<GcsState>((set, get) => ({
   },
 
   applyTelemetrySnapshot: (snapshot) =>
-    set({
+    set((state) => ({
       lastTelemetry: snapshot,
+      liveVehicles: snapshot.vehicles,
       linkQuality: snapshot.link_quality,
-      alertsCount: snapshot.active_alerts.length,
-    }),
+      activeAlerts: snapshot.active_alerts,
+      selectedVehicleId:
+        snapshot.vehicles.length > 0 &&
+        !snapshot.vehicles.some((v) => v.id === state.selectedVehicleId)
+          ? snapshot.vehicles[0].id
+          : state.selectedVehicleId,
+    })),
 }));

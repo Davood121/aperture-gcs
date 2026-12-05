@@ -1,13 +1,58 @@
 import { useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useGcsStore } from "../store/gcsStore";
 
 function formatUtcClock(date: Date): string {
   return date.toISOString().slice(11, 19) + " UTC";
 }
 
+function fixTypeLabel(fixType: number): string {
+  switch (fixType) {
+    case 0:
+    case 1:
+      return "NO FIX";
+    case 2:
+      return "2D";
+    case 3:
+      return "3D";
+    case 4:
+      return "DGPS";
+    case 5:
+      return "RTK FLT";
+    case 6:
+      return "RTK FIX";
+    default:
+      return `FIX ${fixType}`;
+  }
+}
+
 export function TopRibbon() {
-  const { dbVehicles, dbLoaded, mockVehicles, linkQuality, alertsCount, drawerOpen, setDrawerOpen } =
-    useGcsStore();
+  const {
+    liveVehicles,
+    selectedVehicleId,
+    linkQuality,
+    activeAlerts,
+    connected,
+    connectionLabel,
+    drawerOpen,
+    setDrawerOpen,
+    setConnectionModalOpen,
+    disconnectLink,
+  } = useGcsStore(
+    useShallow((s) => ({
+      liveVehicles: s.liveVehicles,
+      selectedVehicleId: s.selectedVehicleId,
+      linkQuality: s.linkQuality,
+      activeAlerts: s.activeAlerts,
+      connected: s.connected,
+      connectionLabel: s.connectionLabel,
+      drawerOpen: s.drawerOpen,
+      setDrawerOpen: s.setDrawerOpen,
+      setConnectionModalOpen: s.setConnectionModalOpen,
+      disconnectLink: s.disconnectLink,
+    }))
+  );
+
   const [utcTime, setUtcTime] = useState(() => formatUtcClock(new Date()));
 
   useEffect(() => {
@@ -17,22 +62,44 @@ export function TopRibbon() {
     return () => window.clearInterval(timer);
   }, []);
 
-  const readiness = 92;
+  const activeVehicle =
+    liveVehicles.find((v) => v.id === selectedVehicleId) ?? liveVehicles[0];
+
+  const criticalAlert = activeAlerts.find((a) => a.severity === "Critical");
+  const readiness = activeVehicle
+    ? Math.round(
+        (activeVehicle.ekf_healthy ? 40 : 0) +
+          (activeVehicle.fix_type >= 3 ? 30 : 0) +
+          Math.min(30, activeVehicle.battery_remaining * 0.3)
+      )
+    : 0;
+
   const radius = 14;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference - (readiness / 100) * circumference;
 
-  const avgBattery = Math.round(
-    mockVehicles.reduce((acc, v) => acc + v.telemetry.battery_remaining, 0) /
-      Math.max(1, mockVehicles.length)
-  );
-  const totalSats = mockVehicles[0]?.telemetry.satellites ?? 0;
+  const batteryPct = activeVehicle
+    ? Math.round(activeVehicle.battery_remaining)
+    : 0;
+  const batteryVolts = activeVehicle
+    ? activeVehicle.battery_voltage.toFixed(1)
+    : "0.0";
+  const sats = activeVehicle?.satellites ?? 0;
+  const fixLabel = activeVehicle ? fixTypeLabel(activeVehicle.fix_type) : "NO FIX";
 
   return (
     <header className="h-14 shrink-0 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md px-4 flex items-center justify-between z-20">
       <div className="flex items-center gap-4">
         <div className="flex items-center gap-2.5">
-          <div className="h-2.5 w-2.5 rounded-full bg-cyan-400 shadow-[0_0_10px_#22d3ee]" />
+          <div
+            className={`h-2.5 w-2.5 rounded-full ${
+              linkQuality > 0
+                ? "bg-emerald-400 shadow-[0_0_10px_#34d399]"
+                : criticalAlert
+                  ? "bg-rose-500 shadow-[0_0_10px_#f43f5e]"
+                  : "bg-slate-600"
+            }`}
+          />
           <span className="text-sm font-semibold tracking-[0.18em] text-slate-100 uppercase">
             Aperture GCS
           </span>
@@ -40,7 +107,7 @@ export function TopRibbon() {
 
         <div className="h-5 w-px bg-slate-800" />
 
-        {/* Mission-Readiness Ring Placeholder */}
+        {/* Mission-Readiness Ring */}
         <div className="flex items-center gap-2.5 bg-slate-900/70 border border-slate-800 rounded-full pl-2 pr-3 py-1">
           <svg width="34" height="34" viewBox="0 0 36 36" className="-rotate-90">
             <circle
@@ -56,7 +123,7 @@ export function TopRibbon() {
               cy="18"
               r={radius}
               fill="none"
-              stroke="#22d3ee"
+              stroke={readiness >= 70 ? "#22d3ee" : "#f59e0b"}
               strokeWidth="3.5"
               strokeLinecap="round"
               strokeDasharray={circumference}
@@ -68,39 +135,62 @@ export function TopRibbon() {
               Readiness
             </div>
             <div className="text-xs font-semibold text-cyan-300">
-              {readiness}% READY
+              {activeVehicle ? `${readiness}% READY` : "STANDBY"}
             </div>
           </div>
         </div>
       </div>
 
-      {/* Status Badges */}
-      <div className="flex items-center gap-2.5">
-        <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-emerald-500/10 text-emerald-300 border border-emerald-500/25">
-          LINK {linkQuality}%
-        </span>
-        <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-cyan-500/10 text-cyan-300 border border-cyan-500/25">
-          GPS 3D · {totalSats} SAT
-        </span>
-        <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-amber-500/10 text-amber-300 border border-amber-500/25">
-          BAT {avgBattery}%
-        </span>
-        <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-800/80 text-slate-300 border border-slate-700">
-          DB VEHICLES: {dbLoaded ? dbVehicles.length : "…"}
-        </span>
+      {/* Live Telemetry Badges */}
+      <div className="flex items-center gap-2">
         <span
           className={`px-2.5 py-1 rounded-md text-xs font-medium border ${
-            alertsCount > 0
-              ? "bg-rose-500/15 text-rose-300 border-rose-500/30"
-              : "bg-slate-900 text-slate-400 border-slate-800"
+            linkQuality > 0
+              ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/25"
+              : "bg-rose-500/10 text-rose-300 border-rose-500/25"
           }`}
         >
-          ALERTS {alertsCount}
+          LINK {Math.round(linkQuality)} Hz
+        </span>
+        <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-cyan-500/10 text-cyan-300 border border-cyan-500/25">
+          GPS {fixLabel} · {sats} SAT
+        </span>
+        <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-amber-500/10 text-amber-300 border border-amber-500/25">
+          BAT {batteryPct}% ({batteryVolts}V)
+        </span>
+        <span
+          title={activeAlerts.map((a) => a.message).join("\n")}
+          className={`px-2.5 py-1 rounded-md text-xs font-medium border ${
+            criticalAlert
+              ? "bg-rose-500/20 text-rose-200 border-rose-500/50 animate-pulse"
+              : activeAlerts.length > 0
+                ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                : "bg-slate-900 text-slate-400 border-slate-800"
+          }`}
+        >
+          {criticalAlert ? criticalAlert.message : `ALERTS ${activeAlerts.length}`}
         </span>
       </div>
 
       {/* Right Controls & UTC Clock */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2.5">
+        {connected ? (
+          <button
+            type="button"
+            onClick={() => void disconnectLink()}
+            className="px-3 py-1.5 rounded-md text-xs font-medium bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/35 transition-colors cursor-pointer"
+          >
+            Disconnect ({connectionLabel})
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConnectionModalOpen(true)}
+            className="px-3 py-1.5 rounded-md text-xs font-semibold bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/40 transition-colors cursor-pointer"
+          >
+            Connect Link
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setDrawerOpen(!drawerOpen)}

@@ -6,6 +6,7 @@ import { TopRibbon } from "./components/TopRibbon";
 import { MissionRail } from "./components/MissionRail";
 import { SituationMap } from "./components/SituationMap";
 import { InspectionDrawer } from "./components/InspectionDrawer";
+import { ConnectionModal } from "./components/ConnectionModal";
 
 function App() {
   const initFromBackend = useGcsStore((s) => s.initFromBackend);
@@ -16,7 +17,7 @@ function App() {
 
     let unlisten: (() => void) | undefined;
     void events
-      .onTelemetrySnapshot((snapshot) => {
+      .onTelemetry((snapshot) => {
         applyTelemetrySnapshot(snapshot);
       })
       .then((fn) => {
@@ -36,6 +37,7 @@ function App() {
         <SituationMap />
         <InspectionDrawer />
       </div>
+      <ConnectionModal />
     </div>
   );
 }
