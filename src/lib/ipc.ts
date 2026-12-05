@@ -1,0 +1,150 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export type VehicleRole =
+  | "Scout"
+  | "Mapper"
+  | "Relay"
+  | "Payload"
+  | "Responder"
+  | { Custom: string };
+
+export type LinkType = "Serial" | "Udp" | "Tcp" | "Sim";
+
+export interface Vehicle {
+  id: number;
+  component_id: number;
+  role: VehicleRole;
+  callsign: string;
+  link_type: LinkType;
+  link_address: string;
+  health_score: number;
+  last_heartbeat: string | null;
+}
+
+export type MissionTask =
+  | "Survey"
+  | "Patrol"
+  | "Inspect"
+  | "Relay"
+  | "Delivery"
+  | "SearchAndRescue"
+  | { Custom: string };
+
+export interface Waypoint {
+  seq: number;
+  lat: number;
+  lon: number;
+  alt_relative: number;
+  speed_ms: number | null;
+  loiter_sec: number | null;
+}
+
+export interface MissionConstraints {
+  min_battery_reserve: number;
+  max_link_latency_ms: number;
+  airspace_authorization: string;
+  geofence_id: string | null;
+}
+
+export interface MissionCard {
+  id: string;
+  name: string;
+  assigned_vehicles: number[];
+  task: MissionTask;
+  waypoints: Waypoint[];
+  completion_percent: number;
+  constraints: MissionConstraints;
+}
+
+export type OperatorIntent =
+  | "Hold"
+  | "Resume"
+  | "Reroute"
+  | "Investigate"
+  | "ReturnToLaunch"
+  | "Arm"
+  | "Takeoff"
+  | "Land"
+  | "SetMode";
+
+export interface VehicleFeasibility {
+  vehicle_id: number;
+  can_comply: boolean;
+  blockers: string[];
+}
+
+export interface FeasibilityResult {
+  intent: OperatorIntent;
+  feasible: boolean;
+  vehicle_checks: VehicleFeasibility[];
+  global_warnings: string[];
+}
+
+export type AlertSeverity = "Info" | "Warning" | "Critical";
+
+export interface TelemetryAlert {
+  id: string;
+  vehicle_id: number | null;
+  severity: AlertSeverity;
+  message: string;
+  timestamp: string;
+}
+
+export interface VehicleTelemetry {
+  id: number;
+  lat: number;
+  lon: number;
+  alt_msl: number;
+  alt_relative: number;
+  roll: number;
+  pitch: number;
+  yaw: number;
+  groundspeed: number;
+  battery_voltage: number;
+  battery_remaining: number;
+  satellites: number;
+  fix_type: number;
+  flight_mode: string;
+  armed: boolean;
+  motor_outputs: [number, number, number, number, number, number, number, number];
+  ekf_healthy: boolean;
+  vibe_x: number;
+  vibe_y: number;
+  vibe_z: number;
+}
+
+export interface TelemetrySnapshot {
+  timestamp: string;
+  vehicles: VehicleTelemetry[];
+  link_quality: number;
+  active_alerts: TelemetryAlert[];
+}
+
+export interface ConfigManifest {
+  id: string;
+  firmware_version: string;
+  parameter_hash: string;
+  map_version: string;
+  ai_model_version: string;
+  signature: string;
+}
+
+export const api = {
+  getVehicles: (): Promise<Vehicle[]> => invoke<Vehicle[]>("get_vehicles"),
+  saveMission: (mission: MissionCard): Promise<void> =>
+    invoke<void>("save_mission", { mission }),
+  loadMissions: (): Promise<MissionCard[]> =>
+    invoke<MissionCard[]>("load_missions"),
+  getManifest: (): Promise<ConfigManifest | null> =>
+    invoke<ConfigManifest | null>("get_manifest"),
+};
+
+export const events = {
+  onTelemetrySnapshot: (
+    handler: (snapshot: TelemetrySnapshot) => void
+  ): Promise<UnlistenFn> =>
+    listen<TelemetrySnapshot>("telemetry_snapshot", (event) => {
+      handler(event.payload);
+    }),
+};
