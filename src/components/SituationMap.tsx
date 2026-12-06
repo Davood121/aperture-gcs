@@ -336,6 +336,7 @@ export function SituationMap() {
   const [measurePoints, setMeasurePoints] = useState<[number, number][]>([]);
   const [flyFeedback, setFlyFeedback] = useState<string | null>(null);
   const [mapLoaded, setMapLoaded] = useState(false);
+  const [followGcs, setFollowGcs] = useState(false);
   const [gcsLocation, setGcsLocation] = useState<{
     lat: number;
     lon: number;
@@ -389,9 +390,11 @@ export function SituationMap() {
   const activeMission =
     missions.find((m) => m.id === activeMissionId) ?? missions[0] ?? null;
 
-  // Auto-detect laptop (GCS) location via browser geolocation with IP fallback
+  // Continuous live laptop (GCS) location via watchPosition with IP fallback
   useEffect(() => {
     let cancelled = false;
+    let watchId: number | null = null;
+
     const applyLoc = (lat: number, lon: number, label: string) => {
       if (cancelled || (!lat && !lon)) return;
       setGcsLocation({ lat, lon, label });
@@ -409,10 +412,10 @@ export function SituationMap() {
     };
 
     if ("geolocation" in navigator) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => applyLoc(pos.coords.latitude, pos.coords.longitude, "GCS (LAPTOP)"),
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => applyLoc(pos.coords.latitude, pos.coords.longitude, "GCS (LIVE)"),
         () => fetchIpFallback(),
-        { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 }
       );
     } else {
       fetchIpFallback();
@@ -420,8 +423,34 @@ export function SituationMap() {
 
     return () => {
       cancelled = true;
+      if (watchId !== null && "geolocation" in navigator) {
+        navigator.geolocation.clearWatch(watchId);
+      }
     };
   }, []);
+
+  const handleLocateGcs = () => {
+    setFollowGcs((prev) => !prev);
+    const map = mapRef.current;
+    if ("geolocation" in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lon = pos.coords.longitude;
+          setGcsLocation({ lat, lon, label: "GCS (LIVE)" });
+          map?.flyTo({ center: [lon, lat], zoom: 15 });
+        },
+        () => {
+          if (gcsLocation && map) {
+            map.flyTo({ center: [gcsLocation.lon, gcsLocation.lat], zoom: 14 });
+          }
+        },
+        { enableHighAccuracy: true, timeout: 6000, maximumAge: 0 }
+      );
+    } else if (gcsLocation && map) {
+      map.flyTo({ center: [gcsLocation.lon, gcsLocation.lat], zoom: 14 });
+    }
+  };
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -554,11 +583,13 @@ export function SituationMap() {
       gcsMarkerRef.current.setLngLat([gcsLocation.lon, gcsLocation.lat]);
     }
 
-    if (!centeredGcsRef.current && !centeredOnceRef.current) {
+    if (followGcs) {
+      map.easeTo({ center: [gcsLocation.lon, gcsLocation.lat] });
+    } else if (!centeredGcsRef.current && !centeredOnceRef.current) {
       centeredGcsRef.current = true;
       map.flyTo({ center: [gcsLocation.lon, gcsLocation.lat], zoom: 13 });
     }
-  }, [gcsLocation, mapLoaded]);
+  }, [gcsLocation, mapLoaded, followGcs]);
 
   // Update NFZ, Trails, Mission Path, Measure Path, RTL Paths, Markers
   useEffect(() => {
@@ -793,6 +824,28 @@ export function SituationMap() {
             className="w-12 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[11px] font-mono text-cyan-200"
           />
           <span className="text-[10px] font-mono text-slate-500 pr-1.5">m</span>
+          <div className="h-4 w-px bg-slate-800 mx-1" />
+          <button
+            type="button"
+            onClick={handleLocateGcs}
+            title={
+              gcsLocation
+                ? `${gcsLocation.lat.toFixed(5)}, ${gcsLocation.lon.toFixed(5)}`
+                : "Center on current laptop location"
+            }
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+              followGcs
+                ? "bg-sky-500 text-slate-950"
+                : "text-sky-300 hover:bg-slate-800 border border-sky-500/30"
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                gcsLocation ? "bg-emerald-400" : "bg-slate-500"
+              }`}
+            />
+            My Location
+          </button>
         </div>
 
         {/* Basemap Switcher */}
@@ -814,9 +867,14 @@ export function SituationMap() {
         </div>
       </div>
 
-      {/* Measure / Fly-Here Feedback */}
-      {(measurePoints.length > 0 || flyFeedback) && (
+      {/* Measure / Fly-Here / Live GCS Location Feedback */}
+      {(measurePoints.length > 0 || flyFeedback || (followGcs && gcsLocation)) && (
         <div className="pointer-events-auto absolute bottom-4 left-1/2 -translate-x-1/2 z-20 rounded-xl bg-slate-950/90 border border-slate-700 px-3.5 py-2 flex items-center gap-3 text-xs font-mono shadow-xl">
+          {followGcs && gcsLocation && (
+            <span className="text-sky-300">
+              {gcsLocation.label}: {gcsLocation.lat.toFixed(5)}, {gcsLocation.lon.toFixed(5)}
+            </span>
+          )}
           {measurePoints.length > 0 && (
             <>
               <span className="text-emerald-300">
