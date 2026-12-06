@@ -247,6 +247,43 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
   ],
 };
 
+function buildGridFeatures(centerLon: number, centerLat: number, zoom: number) {
+  const spanDeg = Math.max(0.02, Math.min(20, 180 / Math.pow(2, Math.max(1, zoom - 1))));
+  const step = spanDeg / 12;
+  const startLon = Math.floor((centerLon - spanDeg / 2) / step) * step;
+  const startLat = Math.floor((centerLat - spanDeg / 2) / step) * step;
+  const features = [];
+  for (let i = 0; i <= 14; i++) {
+    const lon = startLon + i * step;
+    features.push({
+      type: "Feature" as const,
+      properties: { major: i % 4 === 0 },
+      geometry: {
+        type: "LineString" as const,
+        coordinates: [
+          [lon, startLat - step],
+          [lon, startLat + 15 * step],
+        ],
+      },
+    });
+  }
+  for (let i = 0; i <= 14; i++) {
+    const lat = startLat + i * step;
+    features.push({
+      type: "Feature" as const,
+      properties: { major: i % 4 === 0 },
+      geometry: {
+        type: "LineString" as const,
+        coordinates: [
+          [startLon - step, lat],
+          [startLon + 15 * step, lat],
+        ],
+      },
+    });
+  }
+  return features;
+}
+
 const TOOL_ITEMS: { id: MapTool; label: string }[] = [
   { id: "select", label: "Select" },
   { id: "waypoint", label: "Draw Mission" },
@@ -259,16 +296,22 @@ export function SituationMap() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<Map | null>(null);
   const markersRef = useRef<globalThis.Map<number, Marker>>(new globalThis.Map());
+  const gcsMarkerRef = useRef<Marker | null>(null);
   const wpMarkersRef = useRef<Marker[]>([]);
   const centeredOnceRef = useRef(false);
+  const centeredGcsRef = useRef(false);
 
   const [measurePoints, setMeasurePoints] = useState<[number, number][]>([]);
   const [flyFeedback, setFlyFeedback] = useState<string | null>(null);
   const [mapLoaded, setMapLoaded] = useState(false);
+  const [gcsLocation, setGcsLocation] = useState<{
+    lat: number;
+    lon: number;
+    label: string;
+  } | null>(null);
 
   const {
     liveVehicles,
-    mockVehicles,
     missions,
     activeMissionId,
     selectedVehicleId,
@@ -287,7 +330,6 @@ export function SituationMap() {
   } = useGcsStore(
     useShallow((s) => ({
       liveVehicles: s.liveVehicles,
-      mockVehicles: s.mockVehicles,
       missions: s.missions,
       activeMissionId: s.activeMissionId,
       selectedVehicleId: s.selectedVehicleId,
@@ -306,17 +348,48 @@ export function SituationMap() {
     }))
   );
 
-  const displayVehicles =
-    liveVehicles.length > 0
-      ? liveVehicles.map((t) => ({
-          id: t.id,
-          callsign: `SYSID ${t.id}`,
-          telemetry: t,
-        }))
-      : mockVehicles;
+  const displayVehicles = liveVehicles.map((t) => ({
+    id: t.id,
+    callsign: `SYSID ${t.id}`,
+    telemetry: t,
+  }));
 
   const activeMission =
     missions.find((m) => m.id === activeMissionId) ?? missions[0] ?? null;
+
+  // Auto-detect laptop (GCS) location via browser geolocation with IP fallback
+  useEffect(() => {
+    let cancelled = false;
+    const applyLoc = (lat: number, lon: number, label: string) => {
+      if (cancelled || (!lat && !lon)) return;
+      setGcsLocation({ lat, lon, label });
+    };
+
+    const fetchIpFallback = () => {
+      void fetch("https://ipwho.is/")
+        .then((r) => r.json())
+        .then((d) => {
+          if (d?.success && typeof d.latitude === "number" && typeof d.longitude === "number") {
+            applyLoc(d.latitude, d.longitude, d.city ? `GCS (${d.city})` : "GCS (LAPTOP)");
+          }
+        })
+        .catch(() => {});
+    };
+
+    if ("geolocation" in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => applyLoc(pos.coords.latitude, pos.coords.longitude, "GCS (LAPTOP)"),
+        () => fetchIpFallback(),
+        { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
+      );
+    } else {
+      fetchIpFallback();
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -324,12 +397,16 @@ export function SituationMap() {
     const map = new Map({
       container: containerRef.current,
       style: DARK_TACTICAL_STYLE,
-      center: [-122.3785, 37.6218],
-      zoom: 14,
+      center: [78.9629, 20.5937],
+      zoom: 4,
       attributionControl: false,
     });
 
     map.addControl(new NavigationControl({ showCompass: true }), "bottom-left");
+    map.on("style.load", () => {
+      map.resize();
+      setMapLoaded(true);
+    });
     map.on("load", () => {
       map.resize();
       setMapLoaded(true);
@@ -340,6 +417,8 @@ export function SituationMap() {
     return () => {
       markersRef.current.forEach((m) => m.remove());
       markersRef.current.clear();
+      gcsMarkerRef.current?.remove();
+      gcsMarkerRef.current = null;
       wpMarkersRef.current.forEach((m) => m.remove());
       wpMarkersRef.current = [];
       map.remove();
@@ -386,10 +465,10 @@ export function SituationMap() {
     setMapTool,
   ]);
 
-  // Basemap switcher
+  // Basemap switcher & dynamic grid refresh
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapLoaded) return;
+    if (!map || (!mapLoaded && !map.isStyleLoaded())) return;
     const setVis = (id: string, visible: boolean) => {
       if (map.getLayer(id)) {
         map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
@@ -401,12 +480,60 @@ export function SituationMap() {
     setVis("satellite-layer", basemapMode === "satellite");
     setVis("sector-grid-minor", basemapMode === "grid");
     setVis("sector-grid-major", basemapMode === "grid");
+
+    const updateGrid = () => {
+      const src = map.getSource("sector-grid") as GeoJSONSource | undefined;
+      if (src) {
+        const c = map.getCenter();
+        src.setData({
+          type: "FeatureCollection",
+          features: buildGridFeatures(c.lng, c.lat, map.getZoom()),
+        });
+      }
+    };
+
+    if (basemapMode === "grid") {
+      updateGrid();
+      map.on("moveend", updateGrid);
+      return () => {
+        map.off("moveend", updateGrid);
+      };
+    }
   }, [basemapMode, mapLoaded]);
+
+  // GCS Laptop Marker & Auto-center on laptop location when no drone GPS is centered yet
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !gcsLocation) return;
+
+    if (!gcsMarkerRef.current) {
+      const el = document.createElement("div");
+      el.className = "flex flex-col items-center pointer-events-none z-10";
+      el.innerHTML = `
+        <div class="w-4 h-4 rounded-full bg-sky-400 border-2 border-white shadow-[0_0_12px_rgba(56,189,248,0.9)]"></div>
+        <span class="mt-1 px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold bg-slate-950/90 text-sky-300 border border-sky-500/40">${gcsLocation.label}</span>
+      `;
+      gcsMarkerRef.current = new Marker({ element: el })
+        .setLngLat([gcsLocation.lon, gcsLocation.lat])
+        .addTo(map);
+    } else {
+      gcsMarkerRef.current.setLngLat([gcsLocation.lon, gcsLocation.lat]);
+    }
+
+    if (!centeredGcsRef.current && !centeredOnceRef.current) {
+      centeredGcsRef.current = true;
+      map.flyTo({ center: [gcsLocation.lon, gcsLocation.lat], zoom: 13 });
+    }
+  }, [gcsLocation, mapLoaded]);
 
   // Update NFZ, Trails, Mission Path, Measure Path, RTL Paths, Markers
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
+
+    if (liveVehicles.length === 0) {
+      centeredOnceRef.current = false;
+    }
 
     // 1. Vehicle Markers
     const activeIds = new Set(displayVehicles.map((v) => v.id));
