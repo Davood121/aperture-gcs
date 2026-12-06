@@ -169,6 +169,7 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
       },
     },
     "gcs-accuracy": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+    "gcs-drone-link": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
     "nfz-zones": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
     "vehicle-trails": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
     "mission-path": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
@@ -252,6 +253,17 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
         "line-width": 1.5,
         "line-opacity": 0.65,
         "line-dasharray": [3, 2],
+      },
+    },
+    {
+      id: "gcs-drone-link-line",
+      type: "line",
+      source: "gcs-drone-link",
+      paint: {
+        "line-color": "#22d3ee",
+        "line-width": 2,
+        "line-opacity": 0.85,
+        "line-dasharray": [4, 3],
       },
     },
     {
@@ -820,6 +832,40 @@ export function SituationMap() {
     }
   }, [gcsLocation, mapLoaded, followGcs, followDroneMe, liveVehicles.length, selectedVehicleId, defaultAltitudeM]);
 
+  // Dual-location GCS <-> Drone live link line
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    const linkSrc = map.getSource("gcs-drone-link") as GeoJSONSource | undefined;
+    if (!linkSrc) return;
+
+    const drone =
+      liveVehicles.find((v) => v.id === selectedVehicleId && v.lat && v.lon) ??
+      liveVehicles.find((v) => v.lat && v.lon) ??
+      null;
+
+    if (gcsLocation && drone) {
+      linkSrc.setData({
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            properties: {},
+            geometry: {
+              type: "LineString",
+              coordinates: [
+                [gcsLocation.lon, gcsLocation.lat],
+                [drone.lon, drone.lat],
+              ],
+            },
+          },
+        ],
+      });
+    } else {
+      linkSrc.setData({ type: "FeatureCollection", features: [] });
+    }
+  }, [gcsLocation, liveVehicles, selectedVehicleId, mapLoaded]);
+
   // Update NFZ, Trails, Mission Path, Measure Path, RTL Paths, Markers
   useEffect(() => {
     const map = mapRef.current;
@@ -1038,6 +1084,14 @@ export function SituationMap() {
     cursorCoords && refPoint
       ? bearingDeg(refPoint.lat, refPoint.lon, cursorCoords.lat, cursorCoords.lon)
       : null;
+  const gcsDroneDistM =
+    gcsLocation && activeVehicle
+      ? haversineMeters(gcsLocation.lat, gcsLocation.lon, activeVehicle.lat, activeVehicle.lon)
+      : null;
+  const gcsDroneBrg =
+    gcsLocation && activeVehicle
+      ? bearingDeg(gcsLocation.lat, gcsLocation.lon, activeVehicle.lat, activeVehicle.lon)
+      : null;
 
   return (
     <main className="relative flex-1 min-w-0 h-full overflow-hidden bg-[#080f1c]">
@@ -1135,6 +1189,23 @@ export function SituationMap() {
           >
             Follow Me
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (activeVehicle) {
+                pinGcsLocation(activeVehicle.lat, activeVehicle.lon);
+              }
+            }}
+            disabled={!activeVehicle}
+            title="Pin GCS to connected drone's exact 3D satellite GPS fix"
+            className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+              activeVehicle
+                ? "text-sky-300 hover:bg-slate-800 border border-sky-500/30 cursor-pointer"
+                : "text-slate-600 border border-slate-800 cursor-not-allowed"
+            }`}
+          >
+            Sync→Drone
+          </button>
           <div className="h-4 w-px bg-slate-800 mx-1" />
           <form onSubmit={handleGotoSubmit} className="flex items-center gap-1">
             <input
@@ -1204,6 +1275,15 @@ export function SituationMap() {
                   (±{Math.round(gcsLocation.accuracyM)}m)
                 </span>
               )}
+            </span>
+          )}
+          {gcsDroneDistM !== null && gcsDroneBrg !== null && (
+            <span className="text-emerald-300">
+              GCS↔DRONE:{" "}
+              {gcsDroneDistM >= 1000
+                ? `${(gcsDroneDistM / 1000).toFixed(2)}km`
+                : `${gcsDroneDistM.toFixed(0)}m`}{" "}
+              {gcsDroneBrg.toFixed(0).padStart(3, "0")}°
             </span>
           )}
           {measurePoints.length > 0 && (
