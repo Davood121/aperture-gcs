@@ -1,10 +1,26 @@
 import { useEffect, useRef, useState } from "react";
-import { events, type Detection } from "../lib/ipc";
+import { api, events, type Detection } from "../lib/ipc";
 
 export function VideoViewport({ active }: { active: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [detections, setDetections] = useState<Detection[]>([]);
   const [resolution, setResolution] = useState<string>("WAITING RTP :5600");
+  const [reconnecting, setReconnecting] = useState(false);
+
+  const handleReconnect = async () => {
+    setReconnecting(true);
+    setDetections([]);
+    setResolution("RECONNECTING :5600...");
+    try {
+      await api.stopVideoStream();
+      await api.startVideoStream(5600);
+      setResolution("WAITING RTP :5600");
+    } catch (e) {
+      setResolution(`ERR: ${String(e)}`);
+    } finally {
+      setReconnecting(false);
+    }
+  };
 
   useEffect(() => {
     if (!active) {
@@ -55,13 +71,23 @@ export function VideoViewport({ active }: { active: boolean }) {
 
   return (
     <div className="rounded-xl bg-slate-900/75 border border-slate-800/90 p-3">
-      <div className="flex items-center justify-between mb-2">
+      <div className="flex items-center justify-between gap-2 mb-2">
         <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
           EO/IR Video + AI Overlay
         </span>
-        <span className="text-[10px] font-mono text-emerald-300">
-          {resolution} · {detections.length} OBJ
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] font-mono text-emerald-300">
+            {resolution} · {detections.length} OBJ
+          </span>
+          <button
+            type="button"
+            disabled={reconnecting}
+            onClick={() => void handleReconnect()}
+            className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 disabled:opacity-50 cursor-pointer"
+          >
+            {reconnecting ? "..." : "Reconnect"}
+          </button>
+        </div>
       </div>
 
       <div className="relative w-full aspect-video rounded-lg border border-slate-800 bg-black overflow-hidden">
