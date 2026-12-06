@@ -17,10 +17,15 @@ pub struct Detection {
 }
 
 pub fn resolve_model_path() -> PathBuf {
-    let candidates = [
+    let mut candidates = vec![
         PathBuf::from("resources/models/yolov8n.onnx"),
         PathBuf::from("src-tauri/resources/models/yolov8n.onnx"),
     ];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.insert(0, dir.join("resources/models/yolov8n.onnx"));
+        }
+    }
     for p in candidates {
         if p.exists() {
             return p;

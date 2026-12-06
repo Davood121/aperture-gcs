@@ -7,10 +7,15 @@ use tauri::http::{Request, Response, StatusCode};
 static MBTILES_CONN: std::sync::OnceLock<Mutex<Option<Connection>>> = std::sync::OnceLock::new();
 
 fn resolve_mbtiles_path() -> PathBuf {
-    let candidates = [
+    let mut candidates = vec![
         PathBuf::from("resources/maps/sample.mbtiles"),
         PathBuf::from("src-tauri/resources/maps/sample.mbtiles"),
     ];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.insert(0, dir.join("resources/maps/sample.mbtiles"));
+        }
+    }
     for p in candidates {
         if p.exists() {
             return p;
