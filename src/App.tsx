@@ -18,12 +18,14 @@ function App() {
   const initFromBackend = useGcsStore((s) => s.initFromBackend);
   const applyTelemetrySnapshot = useGcsStore((s) => s.applyTelemetrySnapshot);
   const pushRaisedAlert = useGcsStore((s) => s.pushRaisedAlert);
+  const setMissionUploadProgress = useGcsStore((s) => s.setMissionUploadProgress);
 
   useEffect(() => {
     void initFromBackend();
 
     let unlistenTelemetry: (() => void) | undefined;
     let unlistenAlerts: (() => void) | undefined;
+    let unlistenMissionProgress: (() => void) | undefined;
 
     void events
       .onTelemetry((snapshot) => {
@@ -41,11 +43,20 @@ function App() {
         unlistenAlerts = fn;
       });
 
+    void events
+      .onMissionUploadProgress((progress) => {
+        setMissionUploadProgress(progress);
+      })
+      .then((fn) => {
+        unlistenMissionProgress = fn;
+      });
+
     return () => {
       if (unlistenTelemetry) unlistenTelemetry();
       if (unlistenAlerts) unlistenAlerts();
+      if (unlistenMissionProgress) unlistenMissionProgress();
     };
-  }, [initFromBackend, applyTelemetrySnapshot, pushRaisedAlert]);
+  }, [initFromBackend, applyTelemetrySnapshot, pushRaisedAlert, setMissionUploadProgress]);
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#070b12] text-slate-100 overflow-hidden">

@@ -220,7 +220,7 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
 
 const TOOL_ITEMS: { id: MapTool; label: string }[] = [
   { id: "select", label: "Select" },
-  { id: "waypoint", label: "+ Waypoint" },
+  { id: "waypoint", label: "Draw Mission" },
   { id: "survey", label: "Survey Grid" },
   { id: "fly_here", label: "Fly Here" },
   { id: "measure", label: "Measure" },
@@ -445,8 +445,8 @@ export function SituationMap() {
       activeMission.waypoints.forEach((wp, idx) => {
         const el = document.createElement("div");
         el.className =
-          "w-6 h-6 rounded-full bg-amber-400 text-slate-950 text-[10px] font-mono font-bold flex items-center justify-center border-2 border-slate-950 shadow-lg";
-        el.textContent = String(idx + 1);
+          "px-1.5 h-6 rounded-full bg-amber-400 text-slate-950 text-[10px] font-mono font-bold flex items-center justify-center border-2 border-slate-950 shadow-lg";
+        el.textContent = `WP${String(idx + 1).padStart(2, "0")}`;
         const m = new Marker({ element: el }).setLngLat([wp.lon, wp.lat]).addTo(map);
         wpMarkersRef.current.push(m);
       });

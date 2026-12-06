@@ -59,6 +59,8 @@ const INITIAL_MOCK_MARKERS: MockVehicleMarker[] = [
       vibe_x: 0,
       vibe_y: 0,
       vibe_z: 0,
+      mission_seq: 0,
+      mission_reached: 0,
     },
   },
 ];
@@ -96,6 +98,15 @@ interface GcsState {
   vehicleTrails: Record<number, [number, number][]>;
   telemetryHistory: Record<number, TelemetryHistoryPoint[]>;
   defaultAltitudeM: number;
+  missionUploadProgress: {
+    uploading: boolean;
+    systemId: number | null;
+    missionId: string | null;
+    current: number;
+    total: number;
+    uploadedMissionId: string | null;
+    error: string | null;
+  };
   setActiveTab: (tab: WorkspaceTab) => void;
   setMapTool: (tool: MapTool) => void;
   setBasemapMode: (mode: BasemapMode) => void;
@@ -115,6 +126,8 @@ interface GcsState {
   generateSurveyGridAt: (centerLat: number, centerLon: number) => Promise<void>;
   clearMissionWaypoints: (missionId: string) => Promise<void>;
   uploadMissionToVehicle: (systemId: number, missionId: string) => Promise<void>;
+  downloadMissionFromVehicle: (systemId: number, missionId: string) => Promise<void>;
+  setMissionUploadProgress: (progress: { systemId: number; current: number; total: number }) => void;
   executeMissionIntent: (intent: OperatorIntent) => Promise<void>;
   forceExecutePending: () => Promise<void>;
   cancelConsequence: () => void;
@@ -158,6 +171,15 @@ export const useGcsStore = create<GcsState>((set, get) => ({
   vehicleTrails: {},
   telemetryHistory: {},
   defaultAltitudeM: 30,
+  missionUploadProgress: {
+    uploading: false,
+    systemId: null,
+    missionId: null,
+    current: 0,
+    total: 0,
+    uploadedMissionId: null,
+    error: null,
+  },
 
   setActiveTab: (tab) => set({ activeTab: tab }),
   setMapTool: (tool) => set({ mapTool: tool }),
@@ -341,12 +363,63 @@ export const useGcsStore = create<GcsState>((set, get) => ({
     }));
   },
 
+  setMissionUploadProgress: (progress) =>
+    set((state) => ({
+      missionUploadProgress: {
+        ...state.missionUploadProgress,
+        systemId: progress.systemId,
+        current: progress.current,
+        total: progress.total,
+      },
+    })),
+
   uploadMissionToVehicle: async (systemId, missionId) => {
     const target = get().missions.find((m) => m.id === missionId);
     if (!target || target.waypoints.length === 0) {
       throw new Error("Add at least 1 waypoint before uploading.");
     }
-    await api.uploadMissionToVehicle(systemId, target.waypoints);
+    set({
+      missionUploadProgress: {
+        uploading: true,
+        systemId,
+        missionId,
+        current: 0,
+        total: target.waypoints.length + 3,
+        uploadedMissionId: null,
+        error: null,
+      },
+    });
+    try {
+      await api.uploadMission(systemId, target.waypoints);
+      set((state) => ({
+        missionUploadProgress: {
+          ...state.missionUploadProgress,
+          uploading: false,
+          uploadedMissionId: missionId,
+          error: null,
+        },
+      }));
+    } catch (e) {
+      set((state) => ({
+        missionUploadProgress: {
+          ...state.missionUploadProgress,
+          uploading: false,
+          error: String(e),
+        },
+      }));
+      throw e;
+    }
+  },
+
+  downloadMissionFromVehicle: async (systemId, missionId) => {
+    const waypoints = await api.downloadMission(systemId);
+    const target = get().missions.find((m) => m.id === missionId);
+    if (!target) return;
+    const updated: MissionCard = { ...target, waypoints };
+    await api.saveMission(updated);
+    set((state) => ({
+      missions: state.missions.map((m) => (m.id === updated.id ? updated : m)),
+    }));
   },
 
   executeMissionIntent: async (intent) => {
@@ -450,9 +523,30 @@ export const useGcsStore = create<GcsState>((set, get) => ({
         ];
       }
 
+      const nextMissions = state.missions.map((m) => {
+        if (m.waypoints.length === 0) return m;
+        const assigned = snapshot.vehicles.find((v) =>
+          m.assigned_vehicles.includes(v.id)
+        );
+        if (!assigned) return m;
+        const reachedWp = Math.max(0, assigned.mission_reached - 1);
+        if (reachedWp === 0 && assigned.mission_seq <= 1) return m;
+        const effective = Math.max(
+          reachedWp,
+          assigned.mission_seq > 2 ? assigned.mission_seq - 2 : 0
+        );
+        const pct = Math.min(
+          100,
+          Math.round((effective / m.waypoints.length) * 100)
+        );
+        if (pct === m.completion_percent) return m;
+        return { ...m, completion_percent: pct };
+      });
+
       return {
         lastTelemetry: snapshot,
         liveVehicles: snapshot.vehicles,
+        missions: nextMissions,
         linkQuality: snapshot.link_quality,
         activeAlerts: snapshot.active_alerts,
         vehicleTrails: nextTrails,

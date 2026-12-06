@@ -114,6 +114,8 @@ export interface VehicleTelemetry {
   vibe_x: number;
   vibe_y: number;
   vibe_z: number;
+  mission_seq: number;
+  mission_reached: number;
 }
 
 export interface TelemetrySnapshot {
@@ -136,6 +138,12 @@ export interface VideoFramePayload {
   width: number;
   height: number;
   data: string;
+}
+
+export interface MissionUploadProgress {
+  systemId: number;
+  current: number;
+  total: number;
 }
 
 export interface Detection {
@@ -248,6 +256,10 @@ export const api = {
     invoke<StatusLogEntry[]>("get_status_logs", { systemId }),
   getRcChannels: (systemId: number): Promise<number[]> =>
     invoke<number[]>("get_rc_channels", { systemId }),
+  uploadMission: (systemId: number, waypoints: Waypoint[]): Promise<void> =>
+    invoke<void>("upload_mission", { systemId, waypoints }),
+  downloadMission: (systemId: number): Promise<Waypoint[]> =>
+    invoke<Waypoint[]>("download_mission", { systemId }),
   uploadMissionToVehicle: (
     systemId: number,
     waypoints: Waypoint[]
@@ -305,6 +317,12 @@ export const events = {
     handler: (alert: AlertRaisedPayload) => void
   ): Promise<UnlistenFn> =>
     listen<AlertRaisedPayload>("alert_raised", (event) => {
+      handler(event.payload);
+    }),
+  onMissionUploadProgress: (
+    handler: (progress: MissionUploadProgress) => void
+  ): Promise<UnlistenFn> =>
+    listen<MissionUploadProgress>("mission-upload-progress", (event) => {
       handler(event.payload);
     }),
 };

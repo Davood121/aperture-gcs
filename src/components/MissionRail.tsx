@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import type { MissionCard } from "../lib/ipc";
+import { api, type MissionCard } from "../lib/ipc";
 import { useGcsStore } from "../store/gcsStore";
 
 function CompletionRing({ percent }: { percent: number }) {
@@ -43,16 +43,24 @@ function MissionCardComponent({
   mission,
   selected,
   activeForEdit,
+  uploadingThis,
+  uploadLabel,
+  uploadedOk,
   onToggle,
   onUpload,
+  onStartAuto,
   onClearWps,
   onDelete,
 }: {
   mission: MissionCard;
   selected: boolean;
   activeForEdit: boolean;
+  uploadingThis: boolean;
+  uploadLabel: string;
+  uploadedOk: boolean;
   onToggle: () => void;
   onUpload: () => void;
+  onStartAuto: () => void;
   onClearWps: () => void;
   onDelete: () => void;
 }) {
@@ -102,17 +110,26 @@ function MissionCardComponent({
       </div>
 
       <div
-        className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between gap-1.5"
+        className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between gap-1.5 flex-wrap"
         onClick={(e) => e.stopPropagation()}
       >
         <button
           type="button"
           onClick={onUpload}
-          disabled={mission.waypoints.length === 0}
+          disabled={mission.waypoints.length === 0 || uploadingThis}
           className="px-2 py-1 rounded text-[10px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 disabled:opacity-40 cursor-pointer"
         >
-          Upload
+          {uploadingThis ? uploadLabel : "Upload to Drone"}
         </button>
+        {uploadedOk && (
+          <button
+            type="button"
+            onClick={onStartAuto}
+            className="px-2 py-1 rounded text-[10px] font-semibold bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/50 cursor-pointer"
+          >
+            Start Mission (AUTO)
+          </button>
+        )}
         <button
           type="button"
           onClick={onClearWps}
@@ -144,6 +161,8 @@ export function MissionRail() {
     deleteMission,
     clearMissionWaypoints,
     uploadMissionToVehicle,
+    missionUploadProgress,
+    liveVehicles,
     executeMissionIntent,
     setRtlPreviewActive,
   } = useGcsStore(
@@ -157,6 +176,8 @@ export function MissionRail() {
       deleteMission: s.deleteMission,
       clearMissionWaypoints: s.clearMissionWaypoints,
       uploadMissionToVehicle: s.uploadMissionToVehicle,
+      missionUploadProgress: s.missionUploadProgress,
+      liveVehicles: s.liveVehicles,
       executeMissionIntent: s.executeMissionIntent,
       setRtlPreviewActive: s.setRtlPreviewActive,
     }))
@@ -216,31 +237,57 @@ export function MissionRail() {
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
         {missions.length === 0 && (
           <div className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
-            Create a Mission Card or use <span className="text-cyan-300">+ Waypoint</span> on the map.
+            Create a Mission Card or use <span className="text-cyan-300">Draw Mission</span> on the map.
           </div>
         )}
-        {missions.map((mission) => (
-          <MissionCardComponent
-            key={mission.id}
-            mission={mission}
-            selected={selectedCardIds.includes(mission.id)}
-            activeForEdit={activeMissionId === mission.id}
-            onToggle={() => toggleCardSelection(mission.id)}
-            onUpload={() => {
-              const targetSys = mission.assigned_vehicles[0] ?? 1;
-              setStatusMsg(null);
-              void uploadMissionToVehicle(targetSys, mission.id)
-                .then(() =>
-                  setStatusMsg(
-                    `Uploaded ${mission.waypoints.length} WPs to SYSID ${targetSys}`
+        {missions.map((mission) => {
+          const uploadingThis =
+            missionUploadProgress.uploading &&
+            missionUploadProgress.missionId === mission.id;
+          const uploadLabel =
+            missionUploadProgress.total > 0
+              ? `Uploading WP ${missionUploadProgress.current}/${missionUploadProgress.total}...`
+              : "Uploading...";
+          const uploadedOk =
+            missionUploadProgress.uploadedMissionId === mission.id;
+          const targetSys = mission.assigned_vehicles[0] ?? 1;
+
+          return (
+            <MissionCardComponent
+              key={mission.id}
+              mission={mission}
+              selected={selectedCardIds.includes(mission.id)}
+              activeForEdit={activeMissionId === mission.id}
+              uploadingThis={uploadingThis}
+              uploadLabel={uploadLabel}
+              uploadedOk={uploadedOk}
+              onToggle={() => toggleCardSelection(mission.id)}
+              onUpload={() => {
+                setStatusMsg(null);
+                void uploadMissionToVehicle(targetSys, mission.id)
+                  .then(() =>
+                    setStatusMsg(
+                      `MAVLink ACK: Uploaded ${mission.waypoints.length} WPs to SYSID ${targetSys}`
+                    )
                   )
-                )
-                .catch((e) => setStatusMsg(String(e)));
-            }}
-            onClearWps={() => void clearMissionWaypoints(mission.id)}
-            onDelete={() => void deleteMission(mission.id)}
-          />
-        ))}
+                  .catch((e) => setStatusMsg(String(e)));
+              }}
+              onStartAuto={() => {
+                setStatusMsg(null);
+                const live = liveVehicles.find((v) => v.id === targetSys);
+                void (async () => {
+                  if (live && !live.armed) {
+                    await api.armVehicle(targetSys);
+                  }
+                  await api.setFlightMode(targetSys, "AUTO");
+                  setStatusMsg(`Mission started (AUTO) on SYSID ${targetSys}`);
+                })().catch((e) => setStatusMsg(String(e)));
+              }}
+              onClearWps={() => void clearMissionWaypoints(mission.id)}
+              onDelete={() => void deleteMission(mission.id)}
+            />
+          );
+        })}
       </div>
 
       {statusMsg && (
