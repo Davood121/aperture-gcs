@@ -1,4 +1,5 @@
 mod ai_engine;
+mod alerts;
 mod command_resolver;
 mod database;
 mod mavlink_engine;

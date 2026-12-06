@@ -8,6 +8,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::{RwLock, mpsc};
 use uuid::Uuid;
 
+use crate::alerts::AlertManager;
 use crate::mavlink_engine::VehicleStateMap;
 use crate::models::{AlertSeverity, TelemetryAlert, TelemetrySnapshot, VehicleTelemetry};
 
@@ -34,6 +35,7 @@ pub fn start_telemetry_aggregator(
         let mut battery_trend: HashMap<u8, f32> = HashMap::new();
         let mut link_hz_ema: f32 = 0.0;
         let mut tick_count: u64 = 0;
+        let mut alert_manager = AlertManager::new();
 
         loop {
             tokio::select! {
@@ -142,6 +144,7 @@ pub fn start_telemetry_aggregator(
                         *guard = snapshot.clone();
                     }
 
+                    alert_manager.evaluate_snapshot(&app, &snapshot);
                     let _ = app.emit("telemetry_update", &snapshot);
                 }
             }
