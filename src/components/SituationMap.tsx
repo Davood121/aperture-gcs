@@ -61,13 +61,17 @@ function estimateBatteryAtLanding(
   return Math.max(0, Math.round(batteryRemaining - rtlCost));
 }
 
+const MAP_TILE_URL = navigator.userAgent.includes("Windows")
+  ? "http://map.localhost/{z}/{x}/{y}.png"
+  : "map://localhost/{z}/{x}/{y}.png";
+
 const DARK_TACTICAL_STYLE: StyleSpecification = {
   version: 8,
   name: "Aperture Tactical Dark",
   sources: {
     "offline-mbtiles": {
       type: "raster",
-      tiles: ["map://localhost/{z}/{x}/{y}.png"],
+      tiles: [MAP_TILE_URL],
       tileSize: 256,
       minzoom: 0,
       maxzoom: 15,
@@ -231,6 +235,7 @@ export function SituationMap() {
 
   const [measurePoints, setMeasurePoints] = useState<[number, number][]>([]);
   const [flyFeedback, setFlyFeedback] = useState<string | null>(null);
+  const [mapLoaded, setMapLoaded] = useState(false);
 
   const {
     liveVehicles,
@@ -298,6 +303,7 @@ export function SituationMap() {
     map.addControl(new NavigationControl({ showCompass: true }), "bottom-left");
     map.on("load", () => {
       map.resize();
+      setMapLoaded(true);
     });
 
     mapRef.current = map;
@@ -539,6 +545,7 @@ export function SituationMap() {
       }
     }
   }, [
+    mapLoaded,
     displayVehicles,
     liveVehicles.length,
     activeMission,
