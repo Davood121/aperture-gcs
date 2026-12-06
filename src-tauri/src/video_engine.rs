@@ -8,7 +8,7 @@ use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{Mutex, watch};
 
 #[derive(Debug, Clone)]
@@ -40,6 +40,43 @@ impl VideoEngineState {
 
     pub async fn start(&self, app: AppHandle, port: u16) -> Result<(), String> {
         self.stop().await;
+
+        let mut plugin_candidates = Vec::new();
+        if let Ok(res_dir) = app.path().resource_dir() {
+            plugin_candidates.push(
+                res_dir
+                    .join("resources")
+                    .join("gstreamer")
+                    .join("lib")
+                    .join("gstreamer-1.0"),
+            );
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                plugin_candidates.push(
+                    dir.join("resources")
+                        .join("gstreamer")
+                        .join("lib")
+                        .join("gstreamer-1.0"),
+                );
+            }
+        }
+        plugin_candidates.push(std::path::PathBuf::from(
+            "resources/gstreamer/lib/gstreamer-1.0",
+        ));
+        plugin_candidates.push(std::path::PathBuf::from(
+            "src-tauri/resources/gstreamer/lib/gstreamer-1.0",
+        ));
+
+        for plugin_dir in plugin_candidates {
+            if plugin_dir.exists() {
+                unsafe {
+                    std::env::set_var("GST_PLUGIN_PATH", &plugin_dir);
+                    std::env::set_var("GST_PLUGIN_SYSTEM_PATH", &plugin_dir);
+                }
+                break;
+            }
+        }
 
         gst::init().map_err(|e| format!("failed to initialize GStreamer: {e}"))?;
 
