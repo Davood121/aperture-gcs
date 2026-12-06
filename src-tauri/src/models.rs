@@ -140,6 +140,8 @@ pub struct VehicleTelemetry {
     pub vibe_x: f32,
     pub vibe_y: f32,
     pub vibe_z: f32,
+    pub mission_seq: u16,
+    pub mission_reached: u16,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

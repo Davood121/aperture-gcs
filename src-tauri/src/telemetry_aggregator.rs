@@ -120,6 +120,8 @@ pub fn start_telemetry_aggregator(
                             vibe_x: state.vibe_x,
                             vibe_y: state.vibe_y,
                             vibe_z: state.vibe_z,
+                            mission_seq: state.mission_seq,
+                            mission_reached: state.mission_reached,
                         });
                     }
                     drop(map);

@@ -5,15 +5,17 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use mavlink::dialects::ardupilotmega::{
-    COMMAND_LONG_DATA, HEARTBEAT_DATA, MISSION_COUNT_DATA, MISSION_ITEM_INT_DATA, MavAutopilot,
-    MavCmd, MavFrame as MavCoordFrame, MavMessage, MavModeFlag, MavParamType, MavState, MavType,
-    PARAM_REQUEST_LIST_DATA, PARAM_SET_DATA, PositionTargetTypemask, REQUEST_DATA_STREAM_DATA,
-    SET_POSITION_TARGET_GLOBAL_INT_DATA,
+    COMMAND_LONG_DATA, HEARTBEAT_DATA, MISSION_ACK_DATA, MISSION_COUNT_DATA,
+    MISSION_ITEM_INT_DATA, MISSION_REQUEST_INT_DATA, MISSION_REQUEST_LIST_DATA, MavAutopilot,
+    MavCmd, MavFrame as MavCoordFrame, MavMessage, MavMissionResult, MavModeFlag, MavParamType,
+    MavState, MavType, PARAM_REQUEST_LIST_DATA, PARAM_SET_DATA, PositionTargetTypemask,
+    REQUEST_DATA_STREAM_DATA, SET_POSITION_TARGET_GLOBAL_INT_DATA,
 };
 use mavlink::{AsyncMavConnection, MavFrame, MavHeader, MavlinkVersion, SigningConfig};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tokio::sync::{RwLock, mpsc, watch};
+use tauri::{AppHandle, Emitter};
+use tokio::sync::{RwLock, broadcast, mpsc, watch};
 
 use crate::models::Waypoint;
 use crate::tlog_recorder::TlogRecorder;
@@ -38,6 +40,7 @@ pub enum OutboundCommand {
     FlyHere { system_id: u8, lat: f64, lon: f64, alt_rel: f32 },
     CalibrateSensors { system_id: u8, sensor: String },
     MotorTest { system_id: u8, motor_index: u8, throttle_pct: f32, duration_sec: f32 },
+    SendRaw(MavMessage),
 }
 
 #[derive(Debug, Clone)]
@@ -75,6 +78,8 @@ pub struct VehicleRawState {
     pub rc_channels: [u16; 8],
     pub status_logs: Vec<StatusLogEntry>,
     pub pending_mission: Vec<Waypoint>,
+    pub mission_seq: u16,
+    pub mission_reached: u16,
 }
 
 impl VehicleRawState {
@@ -113,6 +118,8 @@ impl VehicleRawState {
             rc_channels: [1500; 8],
             status_logs: Vec::new(),
             pending_mission: Vec::new(),
+            mission_seq: 0,
+            mission_reached: 0,
         }
     }
 }
@@ -160,6 +167,7 @@ pub fn start_mavlink_engine(
     address: String,
     vehicles: VehicleStateMap,
     agg_tx: mpsc::Sender<MavMessage>,
+    mission_tx: broadcast::Sender<(u8, MavMessage)>,
     tlog: Arc<TlogRecorder>,
     emcon_active: Arc<AtomicBool>,
     signing_key: Option<[u8; 32]>,
@@ -176,6 +184,7 @@ pub fn start_mavlink_engine(
             is_serial,
             vehicles,
             agg_tx,
+            mission_tx,
             cmd_rx,
             stop_rx,
             tlog,
@@ -218,6 +227,7 @@ async fn run_connection_loop(
     is_serial: bool,
     vehicles: VehicleStateMap,
     agg_tx: mpsc::Sender<MavMessage>,
+    mission_tx: broadcast::Sender<(u8, MavMessage)>,
     mut cmd_rx: mpsc::Receiver<OutboundCommand>,
     mut stop_rx: watch::Receiver<bool>,
     tlog: Arc<TlogRecorder>,
@@ -295,6 +305,9 @@ async fn run_connection_loop(
                                         });
                                         let _ = conn.send(&gcs_header, &mc).await;
                                     }
+                                    OutboundCommand::SendRaw(msg) => {
+                                        let _ = conn.send(&gcs_header, &msg).await;
+                                    }
                                     other => {
                                         let msg = build_command_message(other);
                                         let _ = conn.send(&gcs_header, &msg).await;
@@ -326,16 +339,16 @@ async fn run_connection_loop(
                                     }
                                     let raw_bytes = serialize_frame(header, &msg);
                                     tlog.record_packet(&raw_bytes).await;
-                                    if !emcon_active.load(Ordering::Relaxed) {
-                                        match &msg {
-                                            MavMessage::MISSION_REQUEST_INT(req) => {
-                                                send_mission_item(&conn, &gcs_header, &vehicles, header.system_id, req.seq).await;
-                                            }
-                                            MavMessage::MISSION_REQUEST(req) => {
-                                                send_mission_item(&conn, &gcs_header, &vehicles, header.system_id, req.seq).await;
-                                            }
-                                            _ => {}
-                                        }
+                                    if matches!(
+                                        &msg,
+                                        MavMessage::MISSION_REQUEST_INT(_)
+                                            | MavMessage::MISSION_REQUEST(_)
+                                            | MavMessage::MISSION_ACK(_)
+                                            | MavMessage::MISSION_COUNT(_)
+                                            | MavMessage::MISSION_ITEM_INT(_)
+                                            | MavMessage::MISSION_ITEM(_)
+                                    ) {
+                                        let _ = mission_tx.send((header.system_id, msg.clone()));
                                     }
                                     update_vehicle_state(&vehicles, &address, header, &msg, &tlog).await;
                                     let _ = agg_tx.try_send(msg);
@@ -518,6 +531,12 @@ async fn update_vehicle_state(
                 entry.parameters.insert(name, pv.param_value);
             }
         }
+        MavMessage::MISSION_CURRENT(mc) => {
+            entry.mission_seq = mc.seq;
+        }
+        MavMessage::MISSION_ITEM_REACHED(mr) => {
+            entry.mission_reached = mr.seq;
+        }
         MavMessage::AUTOPILOT_VERSION(av) => {
             let major = (av.flight_sw_version >> 24) & 0xFF;
             let minor = (av.flight_sw_version >> 16) & 0xFF;
@@ -696,41 +715,311 @@ fn build_command_message(cmd: OutboundCommand) -> MavMessage {
             param6: 0.0,
             param7: 0.0,
         }),
-        OutboundCommand::UploadMission { .. } => unreachable!(),
+        OutboundCommand::UploadMission { .. } | OutboundCommand::SendRaw(_) => unreachable!(),
     }
 }
 
-async fn send_mission_item(
-    conn: &Arc<Box<dyn AsyncMavConnection<MavMessage> + Sync + Send>>,
-    gcs_header: &MavHeader,
-    vehicles: &VehicleStateMap,
-    system_id: u8,
-    seq: u16,
-) {
-    let wp = {
-        let map = vehicles.read().await;
-        map.get(&system_id)
-            .and_then(|v| v.pending_mission.get(seq as usize).cloned())
-    };
-    let Some(wp) = wp else { return };
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissionUploadProgress {
+    pub system_id: u8,
+    pub current: u16,
+    pub total: u16,
+}
 
-    let item = MavMessage::MISSION_ITEM_INT(MISSION_ITEM_INT_DATA {
+fn build_mavlink_mission_items(
+    system_id: u8,
+    home_lat: f64,
+    home_lon: f64,
+    waypoints: &[Waypoint],
+) -> Vec<MISSION_ITEM_INT_DATA> {
+    let mut items = Vec::with_capacity(waypoints.len() + 3);
+    let first_lat = waypoints.first().map(|w| w.lat).unwrap_or(home_lat);
+    let first_lon = waypoints.first().map(|w| w.lon).unwrap_or(home_lon);
+    let h_lat = if home_lat != 0.0 { home_lat } else { first_lat };
+    let h_lon = if home_lon != 0.0 { home_lon } else { first_lon };
+    let takeoff_alt = waypoints.first().map(|w| w.alt_relative.max(5.0)).unwrap_or(10.0);
+
+    // seq 0: Home position
+    items.push(MISSION_ITEM_INT_DATA {
         target_system: system_id,
         target_component: 1,
-        seq,
+        seq: 0,
         frame: MavCoordFrame::MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
         command: MavCmd::MAV_CMD_NAV_WAYPOINT,
-        current: if seq == 0 { 1 } else { 0 },
+        current: 1,
         autocontinue: 1,
-        param1: wp.loiter_sec.unwrap_or(0.0),
-        param2: 2.0, // acceptance radius m
+        param1: 0.0,
+        param2: 0.0,
         param3: 0.0,
         param4: f32::NAN,
-        x: (wp.lat * 1e7) as i32,
-        y: (wp.lon * 1e7) as i32,
-        z: wp.alt_relative,
+        x: (h_lat * 1e7) as i32,
+        y: (h_lon * 1e7) as i32,
+        z: 0.0,
     });
-    let _ = conn.send(gcs_header, &item).await;
+
+    // seq 1: Takeoff
+    items.push(MISSION_ITEM_INT_DATA {
+        target_system: system_id,
+        target_component: 1,
+        seq: 1,
+        frame: MavCoordFrame::MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+        command: MavCmd::MAV_CMD_NAV_TAKEOFF,
+        current: 0,
+        autocontinue: 1,
+        param1: 0.0,
+        param2: 0.0,
+        param3: 0.0,
+        param4: f32::NAN,
+        x: (h_lat * 1e7) as i32,
+        y: (h_lon * 1e7) as i32,
+        z: takeoff_alt,
+    });
+
+    // seq 2..2+N-1: User waypoints
+    for (idx, wp) in waypoints.iter().enumerate() {
+        items.push(MISSION_ITEM_INT_DATA {
+            target_system: system_id,
+            target_component: 1,
+            seq: (idx + 2) as u16,
+            frame: MavCoordFrame::MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+            command: MavCmd::MAV_CMD_NAV_WAYPOINT,
+            current: 0,
+            autocontinue: 1,
+            param1: wp.loiter_sec.unwrap_or(0.0),
+            param2: 2.0,
+            param3: 0.0,
+            param4: f32::NAN,
+            x: (wp.lat * 1e7) as i32,
+            y: (wp.lon * 1e7) as i32,
+            z: wp.alt_relative,
+        });
+    }
+
+    // seq 2+N: Return to Launch
+    items.push(MISSION_ITEM_INT_DATA {
+        target_system: system_id,
+        target_component: 1,
+        seq: (waypoints.len() + 2) as u16,
+        frame: MavCoordFrame::MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+        command: MavCmd::MAV_CMD_NAV_RETURN_TO_LAUNCH,
+        current: 0,
+        autocontinue: 1,
+        param1: 0.0,
+        param2: 0.0,
+        param3: 0.0,
+        param4: 0.0,
+        x: 0,
+        y: 0,
+        z: 0.0,
+    });
+
+    items
+}
+
+pub async fn upload_mission_handshake(
+    app: &AppHandle,
+    cmd_tx: &mpsc::Sender<OutboundCommand>,
+    mission_tx: &broadcast::Sender<(u8, MavMessage)>,
+    system_id: u8,
+    home_lat: f64,
+    home_lon: f64,
+    waypoints: Vec<Waypoint>,
+) -> Result<(), String> {
+    if waypoints.is_empty() {
+        return Err("Mission has no waypoints".to_string());
+    }
+
+    let items = build_mavlink_mission_items(system_id, home_lat, home_lon, &waypoints);
+    let count = items.len() as u16;
+    let mut rx = mission_tx.subscribe();
+
+    cmd_tx
+        .send(OutboundCommand::SendRaw(MavMessage::MISSION_COUNT(
+            MISSION_COUNT_DATA {
+                target_system: system_id,
+                target_component: 1,
+                count,
+            },
+        )))
+        .await
+        .map_err(|e| format!("failed to send MISSION_COUNT: {e}"))?;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err("Mission upload timed out".to_string());
+        }
+        let step_wait = remaining.min(Duration::from_secs(5));
+        let recv_msg = tokio::time::timeout(step_wait, rx.recv())
+            .await
+            .map_err(|_| "Timed out waiting for vehicle MISSION_REQUEST/ACK".to_string())?
+            .map_err(|e| format!("Mission channel closed: {e}"))?;
+
+        if recv_msg.0 != system_id {
+            continue;
+        }
+
+        match recv_msg.1 {
+            MavMessage::MISSION_REQUEST_INT(req) => {
+                if let Some(item) = items.get(req.seq as usize) {
+                    let _ = app.emit(
+                        "mission-upload-progress",
+                        MissionUploadProgress {
+                            system_id,
+                            current: req.seq + 1,
+                            total: count,
+                        },
+                    );
+                    cmd_tx
+                        .send(OutboundCommand::SendRaw(MavMessage::MISSION_ITEM_INT(
+                            item.clone(),
+                        )))
+                        .await
+                        .map_err(|e| format!("failed to send MISSION_ITEM_INT: {e}"))?;
+                }
+            }
+            MavMessage::MISSION_REQUEST(req) => {
+                if let Some(item) = items.get(req.seq as usize) {
+                    let _ = app.emit(
+                        "mission-upload-progress",
+                        MissionUploadProgress {
+                            system_id,
+                            current: req.seq + 1,
+                            total: count,
+                        },
+                    );
+                    cmd_tx
+                        .send(OutboundCommand::SendRaw(MavMessage::MISSION_ITEM_INT(
+                            item.clone(),
+                        )))
+                        .await
+                        .map_err(|e| format!("failed to send MISSION_ITEM_INT: {e}"))?;
+                }
+            }
+            MavMessage::MISSION_ACK(ack) => {
+                if ack.mavtype == MavMissionResult::MAV_MISSION_ACCEPTED {
+                    let _ = app.emit(
+                        "mission-upload-progress",
+                        MissionUploadProgress {
+                            system_id,
+                            current: count,
+                            total: count,
+                        },
+                    );
+                    return Ok(());
+                } else {
+                    return Err(format!("Vehicle rejected mission: {:?}", ack.mavtype));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub async fn download_mission_handshake(
+    cmd_tx: &mpsc::Sender<OutboundCommand>,
+    mission_tx: &broadcast::Sender<(u8, MavMessage)>,
+    system_id: u8,
+) -> Result<Vec<Waypoint>, String> {
+    let mut rx = mission_tx.subscribe();
+
+    cmd_tx
+        .send(OutboundCommand::SendRaw(MavMessage::MISSION_REQUEST_LIST(
+            MISSION_REQUEST_LIST_DATA {
+                target_system: system_id,
+                target_component: 1,
+            },
+        )))
+        .await
+        .map_err(|e| format!("failed to send MISSION_REQUEST_LIST: {e}"))?;
+
+    let count = loop {
+        let recv_msg = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .map_err(|_| "Timed out waiting for MISSION_COUNT".to_string())?
+            .map_err(|e| format!("Mission channel closed: {e}"))?;
+        if recv_msg.0 != system_id {
+            continue;
+        }
+        if let MavMessage::MISSION_COUNT(mc) = recv_msg.1 {
+            break mc.count;
+        }
+    };
+
+    let mut waypoints = Vec::new();
+    for seq in 0..count {
+        cmd_tx
+            .send(OutboundCommand::SendRaw(MavMessage::MISSION_REQUEST_INT(
+                MISSION_REQUEST_INT_DATA {
+                    target_system: system_id,
+                    target_component: 1,
+                    seq,
+                },
+            )))
+            .await
+            .map_err(|e| format!("failed to send MISSION_REQUEST_INT: {e}"))?;
+
+        loop {
+            let recv_msg = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .map_err(|_| format!("Timed out waiting for MISSION_ITEM_INT seq {seq}"))?
+                .map_err(|e| format!("Mission channel closed: {e}"))?;
+            if recv_msg.0 != system_id {
+                continue;
+            }
+            match recv_msg.1 {
+                MavMessage::MISSION_ITEM_INT(item) if item.seq == seq => {
+                    if seq > 0 && item.command == MavCmd::MAV_CMD_NAV_WAYPOINT {
+                        waypoints.push(Waypoint {
+                            seq: waypoints.len() as u16,
+                            lat: item.x as f64 / 1e7,
+                            lon: item.y as f64 / 1e7,
+                            alt_relative: item.z,
+                            speed_ms: None,
+                            loiter_sec: if item.param1 > 0.0 {
+                                Some(item.param1)
+                            } else {
+                                None
+                            },
+                        });
+                    }
+                    break;
+                }
+                MavMessage::MISSION_ITEM(item) if item.seq == seq => {
+                    if seq > 0 && item.command == MavCmd::MAV_CMD_NAV_WAYPOINT {
+                        waypoints.push(Waypoint {
+                            seq: waypoints.len() as u16,
+                            lat: item.x as f64,
+                            lon: item.y as f64,
+                            alt_relative: item.z,
+                            speed_ms: None,
+                            loiter_sec: if item.param1 > 0.0 {
+                                Some(item.param1)
+                            } else {
+                                None
+                            },
+                        });
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let _ = cmd_tx
+        .send(OutboundCommand::SendRaw(MavMessage::MISSION_ACK(
+            MISSION_ACK_DATA {
+                target_system: system_id,
+                target_component: 1,
+                mavtype: MavMissionResult::MAV_MISSION_ACCEPTED,
+            },
+        )))
+        .await;
+
+    Ok(waypoints)
 }
 
 fn copter_mode_id(mode: &str) -> u32 {

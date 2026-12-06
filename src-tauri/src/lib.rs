@@ -16,30 +16,30 @@ use std::sync::Arc;
 
 use mavlink::dialects::ardupilotmega::MavMessage;
 use tauri::{Manager, State};
-use tokio::sync::{Mutex, RwLock, mpsc};
+use tokio::sync::{Mutex, RwLock, broadcast, mpsc, watch};
 
 use crate::emcon::EmconState;
 use crate::mavlink_engine::{
-    MavlinkEngineHandle, OutboundCommand, VehicleStateMap, list_available_serial_ports,
-    normalize_address, start_mavlink_engine,
+    MavlinkEngineHandle, OutboundCommand, VehicleStateMap, download_mission_handshake,
+    list_available_serial_ports, normalize_address, start_mavlink_engine, upload_mission_handshake,
 };
 use crate::telemetry_aggregator::{
     LatestSnapshot, create_snapshot_store, start_telemetry_aggregator,
 };
 use crate::tlog_recorder::{TlogRecorder, spawn_tlog_replay};
 use crate::video_engine::{RawVideoFrame, VideoEngineState};
-use tokio::sync::watch;
 
 pub struct MavlinkRuntime {
     pub vehicles: VehicleStateMap,
     pub agg_tx: mpsc::Sender<MavMessage>,
+    pub mission_tx: broadcast::Sender<(u8, MavMessage)>,
     pub tlog: Arc<TlogRecorder>,
     pub latest_snapshot: LatestSnapshot,
     pub active_handles: Mutex<HashMap<String, MavlinkEngineHandle>>,
 }
 
 impl MavlinkRuntime {
-    pub async fn send_to_vehicle(&self, system_id: u8, cmd: OutboundCommand) -> Result<(), String> {
+    pub async fn get_cmd_tx(&self, system_id: u8) -> Result<mpsc::Sender<OutboundCommand>, String> {
         let conn_id = {
             let map = self.vehicles.read().await;
             map.get(&system_id).map(|v| v.connection_id.clone())
@@ -47,21 +47,20 @@ impl MavlinkRuntime {
         let handles = self.active_handles.lock().await;
         if let Some(cid) = conn_id {
             if let Some(handle) = handles.get(&cid) {
-                return handle
-                    .cmd_tx
-                    .send(cmd)
-                    .await
-                    .map_err(|e| format!("failed to queue MAVLink command: {e}"));
+                return Ok(handle.cmd_tx.clone());
             }
         }
         if let Some(handle) = handles.values().next() {
-            return handle
-                .cmd_tx
-                .send(cmd)
-                .await
-                .map_err(|e| format!("failed to queue MAVLink command: {e}"));
+            return Ok(handle.cmd_tx.clone());
         }
         Err("no active MAVLink connection".to_string())
+    }
+
+    pub async fn send_to_vehicle(&self, system_id: u8, cmd: OutboundCommand) -> Result<(), String> {
+        let tx = self.get_cmd_tx(system_id).await?;
+        tx.send(cmd)
+            .await
+            .map_err(|e| format!("failed to queue MAVLink command: {e}"))
     }
 }
 
@@ -84,6 +83,7 @@ async fn start_mavlink_connection(
         address,
         runtime.vehicles.clone(),
         runtime.agg_tx.clone(),
+        runtime.mission_tx.clone(),
         runtime.tlog.clone(),
         emcon.0.clone(),
         signing_key,
@@ -320,22 +320,57 @@ async fn get_rc_channels(
 }
 
 #[tauri::command]
-async fn upload_mission_to_vehicle(
+async fn upload_mission(
+    app: tauri::AppHandle,
     runtime: State<'_, MavlinkRuntime>,
     emcon: State<'_, EmconState>,
     system_id: u8,
     waypoints: Vec<models::Waypoint>,
 ) -> Result<(), String> {
-    send_outbound(
-        &runtime,
-        &emcon,
+    if emcon.is_active() {
+        return Err("EMCON Active: Radio Silence engaged".to_string());
+    }
+    let (home_lat, home_lon) = {
+        let map = runtime.vehicles.read().await;
+        map.get(&system_id)
+            .map(|v| (v.home_lat, v.home_lon))
+            .unwrap_or((0.0, 0.0))
+    };
+    let cmd_tx = runtime.get_cmd_tx(system_id).await?;
+    upload_mission_handshake(
+        &app,
+        &cmd_tx,
+        &runtime.mission_tx,
         system_id,
-        OutboundCommand::UploadMission {
-            system_id,
-            waypoints,
-        },
+        home_lat,
+        home_lon,
+        waypoints,
     )
     .await
+}
+
+#[tauri::command]
+async fn download_mission(
+    runtime: State<'_, MavlinkRuntime>,
+    emcon: State<'_, EmconState>,
+    system_id: u8,
+) -> Result<Vec<models::Waypoint>, String> {
+    if emcon.is_active() {
+        return Err("EMCON Active: Radio Silence engaged".to_string());
+    }
+    let cmd_tx = runtime.get_cmd_tx(system_id).await?;
+    download_mission_handshake(&cmd_tx, &runtime.mission_tx, system_id).await
+}
+
+#[tauri::command]
+async fn upload_mission_to_vehicle(
+    app: tauri::AppHandle,
+    runtime: State<'_, MavlinkRuntime>,
+    emcon: State<'_, EmconState>,
+    system_id: u8,
+    waypoints: Vec<models::Waypoint>,
+) -> Result<(), String> {
+    upload_mission(app, runtime, emcon, system_id, waypoints).await
 }
 
 #[tauri::command]
@@ -424,6 +459,7 @@ pub fn run() {
 
             let vehicles: VehicleStateMap = Arc::new(RwLock::new(HashMap::new()));
             let (agg_tx, agg_rx) = mpsc::channel::<MavMessage>(512);
+            let (mission_tx, _) = broadcast::channel::<(u8, MavMessage)>(128);
             let tlog = Arc::new(TlogRecorder::new());
             let latest_snapshot = create_snapshot_store();
 
@@ -438,6 +474,7 @@ pub fn run() {
             app.manage(MavlinkRuntime {
                 vehicles,
                 agg_tx,
+                mission_tx,
                 tlog,
                 latest_snapshot,
                 active_handles: Mutex::new(HashMap::new()),
@@ -478,6 +515,8 @@ pub fn run() {
             set_vehicle_parameter,
             get_status_logs,
             get_rc_channels,
+            upload_mission,
+            download_mission,
             upload_mission_to_vehicle,
             fly_to_point,
             calibrate_vehicle,
