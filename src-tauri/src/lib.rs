@@ -908,4 +908,126 @@ mod sitl_tests {
         handle.stop();
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
+
+    #[tokio::test]
+    #[ignore]
+    async fn phase5_offline_maps_and_drift_e2e() {
+        use crate::command_resolver::FeasibilityEngine;
+        use crate::mavlink_engine::compute_parameters_hash;
+        use crate::models::{ConfigManifest, OperatorIntent};
+
+        // CRITERION A: Offline MBTiles query via map:// URI parser
+        let (z, x, y) = map_server::parse_zxy_from_uri("map://localhost/0/0/0.png").unwrap();
+        let png = map_server::query_mbtile(z, x, y).expect("[CRITERION A] FAIL: missing z0 tile");
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        println!("[CRITERION A] PASS: map://localhost/0/0/0.png served {} PNG bytes offline from sample.mbtiles", png.len());
+
+        // CRITERION B & C: Connect SITL, fetch parameters, generate ConfigManifest, Arm succeeds
+        let temp_dir = std::env::temp_dir().join("aperture_gcs_p5_test");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        let db_state = database::init_db(&temp_dir).expect("init_db failed");
+
+        let vehicles: VehicleStateMap = Arc::new(RwLock::new(HashMap::new()));
+        let (agg_tx, mut agg_rx) = mpsc::channel::<MavMessage>(512);
+        let tlog = Arc::new(TlogRecorder::new());
+
+        let handle = start_mavlink_engine(
+            "udp".to_string(),
+            "udpin:0.0.0.0:14550".to_string(),
+            vehicles.clone(),
+            agg_tx,
+            tlog,
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            None,
+        );
+        let _drain = tokio::spawn(async move {
+            while agg_rx.recv().await.is_some() {}
+        });
+
+        let mut seen = false;
+        for _ in 0..30 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if vehicles.read().await.contains_key(&1) {
+                seen = true;
+                break;
+            }
+        }
+        assert!(seen, "SITL did not connect");
+
+        handle
+            .cmd_tx
+            .send(OutboundCommand::RequestParamList { system_id: 1 })
+            .await
+            .unwrap();
+        let mut param_count = 0usize;
+        for _ in 0..30 {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            param_count = vehicles.read().await.get(&1).map(|v| v.parameters.len()).unwrap_or(0);
+            if param_count >= 50 {
+                break;
+            }
+        }
+        assert!(param_count >= 10, "did not receive SITL parameters (count={param_count})");
+
+        let hash = {
+            let map = vehicles.read().await;
+            compute_parameters_hash(&map.get(&1).unwrap().parameters)
+        };
+        let manifest = ConfigManifest {
+            id: uuid::Uuid::new_v4(),
+            firmware_version: "ArduCopter-SITL".to_string(),
+            parameter_hash: hash.clone(),
+            map_version: "sample.mbtiles-1.0".to_string(),
+            ai_model_version: "yolov8n.onnx".to_string(),
+            signature: format!("sha256:{}", &hash[..16]),
+        };
+        db_state.save_manifest(&manifest).unwrap();
+        let loaded = db_state.load_latest_manifest().unwrap().unwrap();
+        println!("[CRITERION B] PASS: Saved ConfigManifest baseline ({} params, {})", param_count, loaded.signature);
+
+        let res_ok = {
+            let snap = vehicles.read().await.clone();
+            FeasibilityEngine::evaluate_with_manifest(&OperatorIntent::Arm, &[], &snap, Some(&loaded))
+        };
+        assert!(res_ok.feasible, "[CRITERION C] FAIL: expected Arm to be feasible");
+        handle
+            .cmd_tx
+            .send(OutboundCommand::Arm { system_id: 1, arm: true })
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        println!("[CRITERION C] PASS: Arm allowed & dispatched (manifest matches)");
+
+        // CRITERION D & E: Mutate parameter WPNAV_SPEED -> Disarm -> Arm BLOCKED with Config Drift Detected
+        handle
+            .cmd_tx
+            .send(OutboundCommand::Arm { system_id: 1, arm: false })
+            .await
+            .unwrap();
+        {
+            let mut map = vehicles.write().await;
+            if let Some(v) = map.get_mut(&1) {
+                v.parameters.insert("WPNAV_SPEED".to_string(), 1000.0);
+            }
+        }
+        let res_drift = {
+            let snap = vehicles.read().await.clone();
+            FeasibilityEngine::evaluate_with_manifest(&OperatorIntent::Arm, &[], &snap, Some(&loaded))
+        };
+        assert!(!res_drift.feasible, "[CRITERION E] FAIL: expected Arm to be blocked by drift");
+        let blockers = &res_drift.vehicle_checks[0].blockers;
+        assert!(blockers.iter().any(|b| b.contains("Config Drift Detected")));
+        println!("[CRITERION D/E] PASS: WPNAV_SPEED=1000.0 caused pre_arm_check block -> blockers={:?}", blockers);
+
+        // Force Execute Arm
+        handle
+            .cmd_tx
+            .send(OutboundCommand::Arm { system_id: 1, arm: true })
+            .await
+            .unwrap();
+        println!("[CRITERION E-FORCE] PASS: Override & Arm dispatched despite drift");
+
+        handle.stop();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }
