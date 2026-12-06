@@ -206,6 +206,10 @@ export const api = {
     invoke<boolean>("get_emcon_status"),
   getRemoteIdStatus: (): Promise<RemoteIdStatus> =>
     invoke<RemoteIdStatus>("get_remote_id_status"),
+  generateCurrentManifest: (systemId?: number): Promise<ConfigManifest> =>
+    invoke<ConfigManifest>("generate_current_manifest", {
+      systemId: systemId ?? null,
+    }),
 };
 
 export const events = {

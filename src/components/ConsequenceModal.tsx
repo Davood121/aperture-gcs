@@ -80,7 +80,11 @@ export function ConsequenceModal() {
             onClick={() => void handleForce()}
             className="px-4 py-2 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-600/25 cursor-pointer disabled:opacity-50"
           >
-            {forcing ? "Executing..." : "Force Execute"}
+            {forcing
+              ? "Executing..."
+              : result.intent === "Arm"
+                ? "Override & Arm"
+                : "Force Execute"}
           </button>
         </div>
       </div>

@@ -171,16 +171,27 @@ function plainModeLabel(rawMode: string): string {
 }
 
 export function InspectionDrawer() {
-  const { liveVehicles, mockVehicles, selectedVehicleId, drawerOpen, setDrawerOpen } =
-    useGcsStore(
-      useShallow((s) => ({
-        liveVehicles: s.liveVehicles,
-        mockVehicles: s.mockVehicles,
-        selectedVehicleId: s.selectedVehicleId,
-        drawerOpen: s.drawerOpen,
-        setDrawerOpen: s.setDrawerOpen,
-      }))
-    );
+  const {
+    liveVehicles,
+    mockVehicles,
+    selectedVehicleId,
+    drawerOpen,
+    configManifest,
+    setDrawerOpen,
+    generateConfigBaseline,
+    armWithFeasibilityCheck,
+  } = useGcsStore(
+    useShallow((s) => ({
+      liveVehicles: s.liveVehicles,
+      mockVehicles: s.mockVehicles,
+      selectedVehicleId: s.selectedVehicleId,
+      drawerOpen: s.drawerOpen,
+      configManifest: s.configManifest,
+      setDrawerOpen: s.setDrawerOpen,
+      generateConfigBaseline: s.generateConfigBaseline,
+      armWithFeasibilityCheck: s.armWithFeasibilityCheck,
+    }))
+  );
 
   const [cmdError, setCmdError] = useState<string | null>(null);
   const [cameraFeedOn, setCameraFeedOn] = useState(false);
@@ -281,7 +292,7 @@ export function InspectionDrawer() {
         </button>
         <button
           type="button"
-          onClick={() => void runCmd(() => api.armVehicle(sysId))}
+          onClick={() => void runCmd(() => armWithFeasibilityCheck())}
           className="py-1.5 rounded text-[10px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/35 cursor-pointer"
         >
           ARM
@@ -332,6 +343,24 @@ export function InspectionDrawer() {
       </div>
 
       <EscBars motorOutputs={telemetry.motor_outputs} />
+
+      <div className="rounded-xl bg-slate-900/75 border border-slate-800/90 p-3 space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
+            Config Baseline
+          </span>
+          <span className="text-[10px] font-mono text-cyan-300">
+            {configManifest ? configManifest.signature : "NONE"}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => void runCmd(async () => { await generateConfigBaseline(sysId); })}
+          className="w-full py-1.5 px-3 rounded-lg text-xs font-semibold bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/35 cursor-pointer"
+        >
+          Generate Config Baseline
+        </button>
+      </div>
     </aside>
   );
 }

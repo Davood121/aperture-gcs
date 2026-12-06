@@ -2,6 +2,7 @@ import { create } from "zustand";
 import {
   api,
   type AlertRaisedPayload,
+  type ConfigManifest,
   type FeasibilityResult,
   type MissionCard,
   type OperatorIntent,
@@ -72,6 +73,7 @@ interface GcsState {
   } | null;
   rtlPreviewActive: boolean;
   emconActive: boolean;
+  configManifest: ConfigManifest | null;
   criticalAlerts: AlertRaisedPayload[];
   warningToasts: AlertRaisedPayload[];
   initFromBackend: () => Promise<void>;
@@ -88,6 +90,8 @@ interface GcsState {
   cancelConsequence: () => void;
   setRtlPreviewActive: (active: boolean) => void;
   toggleEmcon: () => Promise<void>;
+  generateConfigBaseline: (systemId?: number) => Promise<ConfigManifest>;
+  armWithFeasibilityCheck: () => Promise<void>;
   pushRaisedAlert: (alert: AlertRaisedPayload) => void;
   dismissCriticalAlert: (id: string) => void;
   dismissWarningToast: (id: string) => void;
@@ -113,20 +117,23 @@ export const useGcsStore = create<GcsState>((set, get) => ({
   pendingConsequence: null,
   rtlPreviewActive: false,
   emconActive: false,
+  configManifest: null,
   criticalAlerts: [],
   warningToasts: [],
 
   initFromBackend: async () => {
     try {
-      const [vehicles, loadedMissions, emcon] = await Promise.all([
+      const [vehicles, loadedMissions, emcon, manifest] = await Promise.all([
         api.getVehicles(),
         api.loadMissions(),
         api.getEmconStatus(),
+        api.getManifest(),
       ]);
       set({
         dbVehicles: vehicles,
         missions: loadedMissions,
         emconActive: emcon,
+        configManifest: manifest,
         dbLoaded: true,
       });
     } catch (err) {
@@ -251,6 +258,19 @@ export const useGcsStore = create<GcsState>((set, get) => ({
     const next = !get().emconActive;
     const confirmed = await api.toggleEmcon(next);
     set({ emconActive: confirmed });
+  },
+
+  generateConfigBaseline: async (systemId) => {
+    const manifest = await api.generateCurrentManifest(systemId);
+    set({ configManifest: manifest });
+    return manifest;
+  },
+
+  armWithFeasibilityCheck: async () => {
+    const result = await api.executeIntent("Arm", []);
+    if (!result.feasible) {
+      set({ pendingConsequence: { result, cardIds: [] } });
+    }
   },
 
   pushRaisedAlert: (alert) => {
