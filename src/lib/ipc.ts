@@ -144,6 +144,19 @@ export interface Detection {
   confidence: number;
 }
 
+export interface AlertRaisedPayload {
+  id: string;
+  severity: AlertSeverity;
+  message: string;
+  timestamp: string;
+}
+
+export interface RemoteIdStatus {
+  transmitting: boolean;
+  label: string;
+  active_transmitters: number;
+}
+
 export const api = {
   getVehicles: (): Promise<Vehicle[]> => invoke<Vehicle[]>("get_vehicles"),
   saveMission: (mission: MissionCard): Promise<void> =>
@@ -187,6 +200,12 @@ export const api = {
     invoke<void>("start_video_stream", { port }),
   stopVideoStream: (): Promise<void> =>
     invoke<void>("stop_video_stream"),
+  toggleEmcon: (active: boolean): Promise<boolean> =>
+    invoke<boolean>("toggle_emcon", { active }),
+  getEmconStatus: (): Promise<boolean> =>
+    invoke<boolean>("get_emcon_status"),
+  getRemoteIdStatus: (): Promise<RemoteIdStatus> =>
+    invoke<RemoteIdStatus>("get_remote_id_status"),
 };
 
 export const events = {
@@ -212,6 +231,12 @@ export const events = {
     handler: (detections: Detection[]) => void
   ): Promise<UnlistenFn> =>
     listen<Detection[]>("ai_detections", (event) => {
+      handler(event.payload);
+    }),
+  onAlertRaised: (
+    handler: (alert: AlertRaisedPayload) => void
+  ): Promise<UnlistenFn> =>
+    listen<AlertRaisedPayload>("alert_raised", (event) => {
       handler(event.payload);
     }),
 };

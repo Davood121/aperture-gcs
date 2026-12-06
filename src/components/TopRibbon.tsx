@@ -35,9 +35,11 @@ export function TopRibbon() {
     connected,
     connectionLabel,
     drawerOpen,
+    emconActive,
     setDrawerOpen,
     setConnectionModalOpen,
     disconnectLink,
+    toggleEmcon,
   } = useGcsStore(
     useShallow((s) => ({
       liveVehicles: s.liveVehicles,
@@ -47,9 +49,11 @@ export function TopRibbon() {
       connected: s.connected,
       connectionLabel: s.connectionLabel,
       drawerOpen: s.drawerOpen,
+      emconActive: s.emconActive,
       setDrawerOpen: s.setDrawerOpen,
       setConnectionModalOpen: s.setConnectionModalOpen,
       disconnectLink: s.disconnectLink,
+      toggleEmcon: s.toggleEmcon,
     }))
   );
 
@@ -159,6 +163,15 @@ export function TopRibbon() {
           BAT {batteryPct}% ({batteryVolts}V)
         </span>
         <span
+          className={`px-2.5 py-1 rounded-md text-xs font-medium border ${
+            linkQuality > 0
+              ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/25"
+              : "bg-slate-900 text-slate-400 border-slate-800"
+          }`}
+        >
+          {linkQuality > 0 ? "RID: OK" : "RID: STANDBY"}
+        </span>
+        <span
           title={activeAlerts.map((a) => a.message).join("\n")}
           className={`px-2.5 py-1 rounded-md text-xs font-medium border ${
             criticalAlert
@@ -173,7 +186,18 @@ export function TopRibbon() {
       </div>
 
       {/* Right Controls & UTC Clock */}
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => void toggleEmcon()}
+          className={`px-2.5 py-1.5 rounded-md text-xs font-bold tracking-wider border transition-colors cursor-pointer ${
+            emconActive
+              ? "bg-rose-600 text-white border-rose-400 animate-pulse"
+              : "bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700"
+          }`}
+        >
+          EMCON: {emconActive ? "ON" : "OFF"}
+        </button>
         <button
           type="button"
           onClick={() => setConnectionModalOpen(true)}

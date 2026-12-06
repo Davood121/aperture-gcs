@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import {
   api,
+  type AlertRaisedPayload,
   type FeasibilityResult,
   type MissionCard,
   type OperatorIntent,
@@ -70,6 +71,9 @@ interface GcsState {
     cardIds: string[];
   } | null;
   rtlPreviewActive: boolean;
+  emconActive: boolean;
+  criticalAlerts: AlertRaisedPayload[];
+  warningToasts: AlertRaisedPayload[];
   initFromBackend: () => Promise<void>;
   selectVehicle: (id: number) => void;
   setDrawerOpen: (open: boolean) => void;
@@ -83,6 +87,10 @@ interface GcsState {
   forceExecutePending: () => Promise<void>;
   cancelConsequence: () => void;
   setRtlPreviewActive: (active: boolean) => void;
+  toggleEmcon: () => Promise<void>;
+  pushRaisedAlert: (alert: AlertRaisedPayload) => void;
+  dismissCriticalAlert: (id: string) => void;
+  dismissWarningToast: (id: string) => void;
   applyTelemetrySnapshot: (snapshot: TelemetrySnapshot) => void;
 }
 
@@ -104,16 +112,21 @@ export const useGcsStore = create<GcsState>((set, get) => ({
   lastTelemetry: null,
   pendingConsequence: null,
   rtlPreviewActive: false,
+  emconActive: false,
+  criticalAlerts: [],
+  warningToasts: [],
 
   initFromBackend: async () => {
     try {
-      const [vehicles, loadedMissions] = await Promise.all([
+      const [vehicles, loadedMissions, emcon] = await Promise.all([
         api.getVehicles(),
         api.loadMissions(),
+        api.getEmconStatus(),
       ]);
       set({
         dbVehicles: vehicles,
         missions: loadedMissions,
+        emconActive: emcon,
         dbLoaded: true,
       });
     } catch (err) {
@@ -233,6 +246,43 @@ export const useGcsStore = create<GcsState>((set, get) => ({
     }),
 
   setRtlPreviewActive: (active) => set({ rtlPreviewActive: active }),
+
+  toggleEmcon: async () => {
+    const next = !get().emconActive;
+    const confirmed = await api.toggleEmcon(next);
+    set({ emconActive: confirmed });
+  },
+
+  pushRaisedAlert: (alert) => {
+    if (alert.severity === "Critical") {
+      set((state) => ({
+        criticalAlerts: [
+          alert,
+          ...state.criticalAlerts.filter((a) => a.message !== alert.message),
+        ].slice(0, 5),
+      }));
+    } else if (alert.severity === "Warning") {
+      set((state) => ({
+        warningToasts: [
+          alert,
+          ...state.warningToasts.filter((a) => a.message !== alert.message),
+        ].slice(0, 4),
+      }));
+      window.setTimeout(() => {
+        get().dismissWarningToast(alert.id);
+      }, 6000);
+    }
+  },
+
+  dismissCriticalAlert: (id) =>
+    set((state) => ({
+      criticalAlerts: state.criticalAlerts.filter((a) => a.id !== id),
+    })),
+
+  dismissWarningToast: (id) =>
+    set((state) => ({
+      warningToasts: state.warningToasts.filter((a) => a.id !== id),
+    })),
 
   applyTelemetrySnapshot: (snapshot) =>
     set((state) => ({

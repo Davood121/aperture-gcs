@@ -8,31 +8,45 @@ import { SituationMap } from "./components/SituationMap";
 import { InspectionDrawer } from "./components/InspectionDrawer";
 import { ConnectionModal } from "./components/ConnectionModal";
 import { ConsequenceModal } from "./components/ConsequenceModal";
+import { AlertBanner } from "./components/AlertBanner";
 
 function App() {
   const initFromBackend = useGcsStore((s) => s.initFromBackend);
   const applyTelemetrySnapshot = useGcsStore((s) => s.applyTelemetrySnapshot);
+  const pushRaisedAlert = useGcsStore((s) => s.pushRaisedAlert);
 
   useEffect(() => {
     void initFromBackend();
 
-    let unlisten: (() => void) | undefined;
+    let unlistenTelemetry: (() => void) | undefined;
+    let unlistenAlerts: (() => void) | undefined;
+
     void events
       .onTelemetry((snapshot) => {
         applyTelemetrySnapshot(snapshot);
       })
       .then((fn) => {
-        unlisten = fn;
+        unlistenTelemetry = fn;
+      });
+
+    void events
+      .onAlertRaised((alert) => {
+        pushRaisedAlert(alert);
+      })
+      .then((fn) => {
+        unlistenAlerts = fn;
       });
 
     return () => {
-      if (unlisten) unlisten();
+      if (unlistenTelemetry) unlistenTelemetry();
+      if (unlistenAlerts) unlistenAlerts();
     };
-  }, [initFromBackend, applyTelemetrySnapshot]);
+  }, [initFromBackend, applyTelemetrySnapshot, pushRaisedAlert]);
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#070b12] text-slate-100 overflow-hidden">
       <TopRibbon />
+      <AlertBanner />
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <MissionRail />
         <SituationMap />
