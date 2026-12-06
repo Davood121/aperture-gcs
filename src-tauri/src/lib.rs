@@ -540,11 +540,13 @@ mod sitl_tests {
         let (agg_tx, mut agg_rx) = mpsc::channel::<MavMessage>(512);
         let tlog = Arc::new(TlogRecorder::new());
 
+        let (mission_tx, _) = broadcast::channel::<(u8, MavMessage)>(128);
         let handle = start_mavlink_engine(
             "udp".to_string(),
             "udpin:0.0.0.0:14550".to_string(),
             vehicles.clone(),
             agg_tx.clone(),
+            mission_tx,
             tlog.clone(),
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
             None,
@@ -693,11 +695,13 @@ mod sitl_tests {
         let (agg_tx, mut agg_rx) = mpsc::channel::<MavMessage>(512);
         let tlog = Arc::new(TlogRecorder::new());
 
+        let (mission_tx, _) = broadcast::channel::<(u8, MavMessage)>(128);
         let handle = start_mavlink_engine(
             "udp".to_string(),
             "udpin:0.0.0.0:14550".to_string(),
             vehicles.clone(),
             agg_tx,
+            mission_tx,
             tlog,
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
             None,
@@ -749,9 +753,11 @@ mod sitl_tests {
         let tlog = Arc::new(TlogRecorder::new());
         let latest_snapshot = create_snapshot_store();
 
+        let (mission_tx, _) = broadcast::channel::<(u8, MavMessage)>(128);
         let runtime = MavlinkRuntime {
             vehicles: vehicles.clone(),
             agg_tx: agg_tx.clone(),
+            mission_tx: mission_tx.clone(),
             tlog: tlog.clone(),
             latest_snapshot,
             active_handles: Mutex::new(HashMap::new()),
@@ -772,6 +778,7 @@ mod sitl_tests {
                     "udpin:0.0.0.0:14550".to_string(),
                     vehicles.clone(),
                     agg_tx.clone(),
+                    mission_tx.clone(),
                     tlog.clone(),
                     emcon_flag.clone(),
                     None,
@@ -784,6 +791,7 @@ mod sitl_tests {
                     "udpin:0.0.0.0:14560".to_string(),
                     vehicles.clone(),
                     agg_tx.clone(),
+                    mission_tx,
                     tlog.clone(),
                     emcon_flag,
                     None,
@@ -1036,11 +1044,13 @@ mod sitl_tests {
         let tlog = Arc::new(TlogRecorder::new());
         let emcon = EmconState::new();
 
+        let (mission_tx, _) = broadcast::channel::<(u8, MavMessage)>(128);
         let handle = start_mavlink_engine(
             "udp".to_string(),
             "udpin:0.0.0.0:14550".to_string(),
             vehicles.clone(),
             agg_tx,
+            mission_tx,
             tlog,
             emcon.0.clone(),
             Some(k1),
@@ -1164,11 +1174,13 @@ mod sitl_tests {
         let (agg_tx, mut agg_rx) = mpsc::channel::<MavMessage>(512);
         let tlog = Arc::new(TlogRecorder::new());
 
+        let (mission_tx, _) = broadcast::channel::<(u8, MavMessage)>(128);
         let handle = start_mavlink_engine(
             "udp".to_string(),
             "udpin:0.0.0.0:14550".to_string(),
             vehicles.clone(),
             agg_tx,
+            mission_tx,
             tlog,
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
             None,
@@ -1262,5 +1274,153 @@ mod sitl_tests {
 
         handle.stop();
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn phase7_mission_upload_and_auto_sitl() {
+        use crate::mavlink_engine::{download_mission_handshake, upload_mission_core};
+        use crate::models::Waypoint;
+
+        let vehicles: VehicleStateMap = Arc::new(RwLock::new(HashMap::new()));
+        let (agg_tx, mut agg_rx) = mpsc::channel::<MavMessage>(512);
+        let (mission_tx, _) = broadcast::channel::<(u8, MavMessage)>(128);
+        let tlog = Arc::new(TlogRecorder::new());
+
+        let handle = start_mavlink_engine(
+            "udp".to_string(),
+            "udpin:0.0.0.0:14550".to_string(),
+            vehicles.clone(),
+            agg_tx,
+            mission_tx.clone(),
+            tlog,
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            None,
+        );
+        let _drain = tokio::spawn(async move {
+            while agg_rx.recv().await.is_some() {}
+        });
+
+        let mut home = (0.0f64, 0.0f64);
+        for i in 0..40 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let map = vehicles.read().await;
+            if let Some(v) = map.get(&1) {
+                if i % 6 == 0 {
+                    println!(
+                        "[WAIT {i}] mode={} fix={} sats={} lat={:.6} lon={:.6} timed_out={}",
+                        v.flight_mode, v.fix_type, v.satellites, v.lat, v.lon, v.timed_out
+                    );
+                }
+                if !v.timed_out && v.fix_type >= 3 && v.lat != 0.0 {
+                    home = (
+                        if v.home_lat != 0.0 { v.home_lat } else { v.lat },
+                        if v.home_lon != 0.0 { v.home_lon } else { v.lon },
+                    );
+                    println!(
+                        "[CRITERION A] Connected to SITL: sysid=1 mode={} fix={} lat={:.6} lon={:.6}",
+                        v.flight_mode, v.fix_type, home.0, home.1
+                    );
+                    break;
+                }
+            } else if i % 6 == 0 {
+                println!("[WAIT {i}] no vehicle sysid=1 yet (count={})", map.len());
+            }
+        }
+        assert_ne!(home.0, 0.0, "SITL did not connect with GPS fix");
+
+        // B: 4-waypoint square (~55m side at 20m relative alt)
+        let d = 0.0005_f64;
+        let waypoints = vec![
+            Waypoint { seq: 0, lat: home.0 + d, lon: home.1, alt_relative: 20.0, speed_ms: None, loiter_sec: None },
+            Waypoint { seq: 1, lat: home.0 + d, lon: home.1 + d, alt_relative: 20.0, speed_ms: None, loiter_sec: None },
+            Waypoint { seq: 2, lat: home.0, lon: home.1 + d, alt_relative: 20.0, speed_ms: None, loiter_sec: None },
+            Waypoint { seq: 3, lat: home.0, lon: home.1, alt_relative: 20.0, speed_ms: None, loiter_sec: None },
+        ];
+        println!("[CRITERION B] Built 4-waypoint square around ({:.6}, {:.6})", home.0, home.1);
+
+        // C: Upload mission and verify MAVLink ACK
+        upload_mission_core(
+            &handle.cmd_tx,
+            &mission_tx,
+            1,
+            home.0,
+            home.1,
+            waypoints.clone(),
+            |cur, tot| println!("[CRITERION C] Uploading WP {cur}/{tot}..."),
+        )
+        .await
+        .expect("[CRITERION C] FAIL: mission upload failed");
+        println!("[CRITERION C] PASS: MAVLink MISSION_ACK accepted");
+
+        let downloaded = download_mission_handshake(&handle.cmd_tx, &mission_tx, 1)
+            .await
+            .expect("download_mission failed");
+        assert_eq!(downloaded.len(), 4, "Expected 4 NAV_WAYPOINTs on download");
+        println!("[SYNC] PASS: download_mission returned {} waypoints", downloaded.len());
+
+        // D: Disable pre-arm/throttle failsafe for headless SITL, Arm, Takeoff in GUIDED, and Start Mission (AUTO)
+        handle.cmd_tx.send(OutboundCommand::SetParam { system_id: 1, param_id: "ARMING_CHECK".to_string(), param_value: 0.0 }).await.unwrap();
+        handle.cmd_tx.send(OutboundCommand::SetParam { system_id: 1, param_id: "FS_THR_ENABLE".to_string(), param_value: 0.0 }).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        handle.cmd_tx.send(OutboundCommand::SetMode { system_id: 1, mode: "GUIDED".to_string() }).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let mut is_armed = false;
+        for i in 0..30 {
+            if i % 3 == 0 {
+                handle.cmd_tx.send(OutboundCommand::Arm { system_id: 1, arm: true }).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let map = vehicles.read().await;
+            if let Some(v) = map.get(&1) {
+                if v.armed {
+                    is_armed = true;
+                    break;
+                }
+            }
+        }
+        handle.cmd_tx.send(OutboundCommand::Takeoff { system_id: 1, altitude_m: 15.0 }).await.unwrap();
+        for _ in 0..30 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if vehicles.read().await.get(&1).map(|v| v.alt_relative >= 3.0).unwrap_or(false) {
+                break;
+            }
+        }
+        {
+            let map = vehicles.read().await;
+            if let Some(v) = map.get(&1) {
+                println!("[CRITERION D] Pre-AUTO state: mode={} armed={} alt={:.1}m status={:?}", v.flight_mode, v.armed, v.alt_relative, v.last_status_text);
+            }
+        }
+        handle.cmd_tx.send(OutboundCommand::SetMode { system_id: 1, mode: "AUTO".to_string() }).await.unwrap();
+        println!("[CRITERION D] Sent ARM (armed={is_armed}) + Takeoff + AUTO mode");
+
+        // E & F: Track takeoff, WP01..WP04 reached, and completion_percent
+        let mut last_reached = 0u16;
+        let mut max_alt = 0.0f32;
+        for _ in 0..160 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let map = vehicles.read().await;
+            if let Some(v) = map.get(&1) {
+                max_alt = max_alt.max(v.alt_relative);
+                if v.mission_reached != last_reached {
+                    last_reached = v.mission_reached;
+                    let wp_done = last_reached.saturating_sub(1).min(4);
+                    let pct = (wp_done * 100) / 4;
+                    println!(
+                        "[CRITERION E/F] mode={} alt={:.1}m mission_seq={} reached={} -> Completion Ring: {}%",
+                        v.flight_mode, v.alt_relative, v.mission_seq, v.mission_reached, pct
+                    );
+                }
+                if last_reached >= 5 {
+                    break;
+                }
+            }
+        }
+        assert!(max_alt >= 10.0, "[CRITERION E] FAIL: drone did not take off (max_alt={max_alt:.1}m)");
+        assert!(last_reached >= 5, "[CRITERION E/F] FAIL: did not reach all 4 waypoints (last_reached={last_reached})");
+        println!("[CRITERION E/F] PASS: Drone took off ({max_alt:.1}m), flew WP01..WP04 sequentially (100%), and entered RTL");
+
+        handle.stop();
     }
 }

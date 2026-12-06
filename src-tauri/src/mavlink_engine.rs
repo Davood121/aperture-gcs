@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use mavlink::dialects::ardupilotmega::{
     COMMAND_LONG_DATA, HEARTBEAT_DATA, MISSION_ACK_DATA, MISSION_COUNT_DATA,
-    MISSION_ITEM_INT_DATA, MISSION_REQUEST_INT_DATA, MISSION_REQUEST_LIST_DATA, MavAutopilot,
-    MavCmd, MavFrame as MavCoordFrame, MavMessage, MavMissionResult, MavModeFlag, MavParamType,
-    MavState, MavType, PARAM_REQUEST_LIST_DATA, PARAM_SET_DATA, PositionTargetTypemask,
-    REQUEST_DATA_STREAM_DATA, SET_POSITION_TARGET_GLOBAL_INT_DATA,
+    MISSION_ITEM_DATA, MISSION_ITEM_INT_DATA, MISSION_REQUEST_DATA, MISSION_REQUEST_INT_DATA,
+    MISSION_REQUEST_LIST_DATA, MavAutopilot, MavCmd, MavFrame as MavCoordFrame, MavMessage,
+    MavMissionResult, MavModeFlag, MavParamType, MavState, MavType, PARAM_REQUEST_LIST_DATA,
+    PARAM_SET_DATA, PositionTargetTypemask, REQUEST_DATA_STREAM_DATA,
+    SET_POSITION_TARGET_GLOBAL_INT_DATA,
 };
 use mavlink::{AsyncMavConnection, MavFrame, MavHeader, MavlinkVersion, SigningConfig};
 use serde::Serialize;
@@ -243,6 +244,7 @@ async fn run_connection_loop(
 
         match mavlink::connect_async::<MavMessage>(&address).await {
             Ok(mut conn) => {
+                conn.set_allow_recv_any_version(true);
                 if let Some(key) = signing_key {
                     conn.setup_signing(Some(SigningConfig::new(key, 0, true, true)));
                 }
@@ -259,10 +261,33 @@ async fn run_connection_loop(
                 let mut hb_interval = tokio::time::interval(Duration::from_secs(1));
                 let mut timeout_interval = tokio::time::interval(Duration::from_millis(500));
 
+                let (pkt_tx, mut pkt_rx) = mpsc::channel::<Result<(MavHeader, MavMessage), String>>(256);
+                let recv_conn = conn.clone();
+                let recv_addr = address.clone();
+                let recv_task = tokio::spawn(async move {
+                    loop {
+                        match recv_conn.recv().await {
+                            Ok((header, msg)) => {
+                                if pkt_tx.send(Ok((header, msg))).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Err(e) => {
+                                let is_io = matches!(e, mavlink::error::MessageReadError::Io(_));
+                                let _ = pkt_tx.send(Err(format!("[MAVLINK RECV ERR] {recv_addr}: {e:?}"))).await;
+                                if is_io {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                });
+
                 loop {
                     tokio::select! {
                         _ = stop_rx.changed() => {
                             if *stop_rx.borrow() {
+                                recv_task.abort();
                                 return;
                             }
                         }
@@ -315,9 +340,9 @@ async fn run_connection_loop(
                                 }
                             }
                         }
-                        recv_res = conn.recv() => {
-                            match recv_res {
-                                Ok((header, msg)) => {
+                        maybe_pkt = pkt_rx.recv() => {
+                            match maybe_pkt {
+                                Some(Ok((header, msg))) => {
                                     if header.system_id == 255 {
                                         continue;
                                     }
@@ -353,15 +378,20 @@ async fn run_connection_loop(
                                     update_vehicle_state(&vehicles, &address, header, &msg, &tlog).await;
                                     let _ = agg_tx.try_send(msg);
                                 }
-                                Err(_) => {
+                                Some(Err(err_msg)) => {
+                                    eprintln!("{err_msg}");
+                                }
+                                None => {
                                     break;
                                 }
                             }
                         }
                     }
                 }
+                recv_task.abort();
             }
-            Err(_) => {
+            Err(e) => {
+                eprintln!("[MAVLINK CONNECT ERR] {address}: {e:?}");
                 if !is_serial {
                     // For UDP bind failure, still retry with short backoff
                 }
@@ -826,6 +856,36 @@ pub async fn upload_mission_handshake(
     home_lon: f64,
     waypoints: Vec<Waypoint>,
 ) -> Result<(), String> {
+    upload_mission_core(
+        cmd_tx,
+        mission_tx,
+        system_id,
+        home_lat,
+        home_lon,
+        waypoints,
+        |current, total| {
+            let _ = app.emit(
+                "mission-upload-progress",
+                MissionUploadProgress {
+                    system_id,
+                    current,
+                    total,
+                },
+            );
+        },
+    )
+    .await
+}
+
+pub async fn upload_mission_core<F: Fn(u16, u16)>(
+    cmd_tx: &mpsc::Sender<OutboundCommand>,
+    mission_tx: &broadcast::Sender<(u8, MavMessage)>,
+    system_id: u8,
+    home_lat: f64,
+    home_lon: f64,
+    waypoints: Vec<Waypoint>,
+    on_progress: F,
+) -> Result<(), String> {
     if waypoints.is_empty() {
         return Err("Mission has no waypoints".to_string());
     }
@@ -864,14 +924,7 @@ pub async fn upload_mission_handshake(
         match recv_msg.1 {
             MavMessage::MISSION_REQUEST_INT(req) => {
                 if let Some(item) = items.get(req.seq as usize) {
-                    let _ = app.emit(
-                        "mission-upload-progress",
-                        MissionUploadProgress {
-                            system_id,
-                            current: req.seq + 1,
-                            total: count,
-                        },
-                    );
+                    on_progress(req.seq + 1, count);
                     cmd_tx
                         .send(OutboundCommand::SendRaw(MavMessage::MISSION_ITEM_INT(
                             item.clone(),
@@ -882,32 +935,34 @@ pub async fn upload_mission_handshake(
             }
             MavMessage::MISSION_REQUEST(req) => {
                 if let Some(item) = items.get(req.seq as usize) {
-                    let _ = app.emit(
-                        "mission-upload-progress",
-                        MissionUploadProgress {
-                            system_id,
-                            current: req.seq + 1,
-                            total: count,
-                        },
-                    );
+                    on_progress(req.seq + 1, count);
+                    let legacy_item = MISSION_ITEM_DATA {
+                        target_system: item.target_system,
+                        target_component: item.target_component,
+                        seq: item.seq,
+                        frame: MavCoordFrame::MAV_FRAME_GLOBAL_RELATIVE_ALT,
+                        command: item.command,
+                        current: item.current,
+                        autocontinue: item.autocontinue,
+                        param1: item.param1,
+                        param2: item.param2,
+                        param3: item.param3,
+                        param4: 0.0,
+                        x: item.x as f32 / 1e7,
+                        y: item.y as f32 / 1e7,
+                        z: item.z,
+                    };
                     cmd_tx
-                        .send(OutboundCommand::SendRaw(MavMessage::MISSION_ITEM_INT(
-                            item.clone(),
+                        .send(OutboundCommand::SendRaw(MavMessage::MISSION_ITEM(
+                            legacy_item,
                         )))
                         .await
-                        .map_err(|e| format!("failed to send MISSION_ITEM_INT: {e}"))?;
+                        .map_err(|e| format!("failed to send MISSION_ITEM: {e}"))?;
                 }
             }
             MavMessage::MISSION_ACK(ack) => {
                 if ack.mavtype == MavMissionResult::MAV_MISSION_ACCEPTED {
-                    let _ = app.emit(
-                        "mission-upload-progress",
-                        MissionUploadProgress {
-                            system_id,
-                            current: count,
-                            total: count,
-                        },
-                    );
+                    on_progress(count, count);
                     return Ok(());
                 } else {
                     return Err(format!("Vehicle rejected mission: {:?}", ack.mavtype));
@@ -949,23 +1004,52 @@ pub async fn download_mission_handshake(
     };
 
     let mut waypoints = Vec::new();
+    let mut use_legacy_req = false;
     for seq in 0..count {
+        let req_msg = if use_legacy_req {
+            MavMessage::MISSION_REQUEST(MISSION_REQUEST_DATA {
+                target_system: system_id,
+                target_component: 1,
+                seq,
+            })
+        } else {
+            MavMessage::MISSION_REQUEST_INT(MISSION_REQUEST_INT_DATA {
+                target_system: system_id,
+                target_component: 1,
+                seq,
+            })
+        };
         cmd_tx
-            .send(OutboundCommand::SendRaw(MavMessage::MISSION_REQUEST_INT(
-                MISSION_REQUEST_INT_DATA {
-                    target_system: system_id,
-                    target_component: 1,
-                    seq,
-                },
-            )))
+            .send(OutboundCommand::SendRaw(req_msg))
             .await
-            .map_err(|e| format!("failed to send MISSION_REQUEST_INT: {e}"))?;
+            .map_err(|e| format!("failed to send MISSION_REQUEST: {e}"))?;
 
+        let mut attempts = 0u8;
         loop {
-            let recv_msg = tokio::time::timeout(Duration::from_secs(5), rx.recv())
-                .await
-                .map_err(|_| format!("Timed out waiting for MISSION_ITEM_INT seq {seq}"))?
-                .map_err(|e| format!("Mission channel closed: {e}"))?;
+            let wait_ms = 1500;
+            let recv_res = tokio::time::timeout(Duration::from_millis(wait_ms), rx.recv()).await;
+            let recv_msg = match recv_res {
+                Ok(Ok(m)) => m,
+                Ok(Err(e)) => return Err(format!("Mission channel closed: {e}")),
+                Err(_) => {
+                    attempts += 1;
+                    if attempts <= 3 {
+                        use_legacy_req = true;
+                        cmd_tx
+                            .send(OutboundCommand::SendRaw(MavMessage::MISSION_REQUEST(
+                                MISSION_REQUEST_DATA {
+                                    target_system: system_id,
+                                    target_component: 1,
+                                    seq,
+                                },
+                            )))
+                            .await
+                            .map_err(|e| format!("failed to send MISSION_REQUEST: {e}"))?;
+                        continue;
+                    }
+                    return Err(format!("Timed out waiting for MISSION_ITEM seq {seq}"));
+                }
+            };
             if recv_msg.0 != system_id {
                 continue;
             }
