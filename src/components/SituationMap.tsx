@@ -100,6 +100,22 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
       tileSize: 256,
       maxzoom: 18,
     },
+    "esri-hybrid-roads": {
+      type: "raster",
+      tiles: [
+        "https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+      maxzoom: 18,
+    },
+    "esri-hybrid-labels": {
+      type: "raster",
+      tiles: [
+        "https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+      maxzoom: 18,
+    },
     "sector-grid": {
       type: "geojson",
       data: {
@@ -152,12 +168,14 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
       id: "esri-dark-base-layer",
       type: "raster",
       source: "esri-dark-base",
+      layout: { visibility: "none" },
       paint: { "raster-opacity": 0.96 },
     },
     {
       id: "esri-dark-ref-layer",
       type: "raster",
       source: "esri-dark-ref",
+      layout: { visibility: "none" },
       paint: { "raster-opacity": 0.85 },
     },
     {
@@ -171,8 +189,22 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
       id: "satellite-layer",
       type: "raster",
       source: "esri-satellite",
-      layout: { visibility: "none" },
-      paint: { "raster-opacity": 0.9 },
+      layout: { visibility: "visible" },
+      paint: { "raster-opacity": 0.94 },
+    },
+    {
+      id: "hybrid-roads-layer",
+      type: "raster",
+      source: "esri-hybrid-roads",
+      layout: { visibility: "visible" },
+      paint: { "raster-opacity": 0.85 },
+    },
+    {
+      id: "hybrid-labels-layer",
+      type: "raster",
+      source: "esri-hybrid-labels",
+      layout: { visibility: "visible" },
+      paint: { "raster-opacity": 0.95 },
     },
     {
       id: "sector-grid-minor",
@@ -477,7 +509,9 @@ export function SituationMap() {
     setVis("esri-dark-base-layer", basemapMode === "dark");
     setVis("esri-dark-ref-layer", basemapMode === "dark");
     setVis("offline-mbtiles-layer", basemapMode === "offline");
-    setVis("satellite-layer", basemapMode === "satellite");
+    setVis("satellite-layer", basemapMode === "satellite" || basemapMode === "hybrid");
+    setVis("hybrid-roads-layer", basemapMode === "hybrid");
+    setVis("hybrid-labels-layer", basemapMode === "hybrid");
     setVis("sector-grid-minor", basemapMode === "grid");
     setVis("sector-grid-major", basemapMode === "grid");
 
@@ -763,7 +797,7 @@ export function SituationMap() {
 
         {/* Basemap Switcher */}
         <div className="pointer-events-auto flex items-center gap-1 rounded-xl bg-slate-950/90 backdrop-blur-md border border-cyan-500/30 p-1 shadow-[0_0_10px_rgba(0,255,255,0.2)]">
-          {(["dark", "offline", "satellite", "grid"] as BasemapMode[]).map((mode) => (
+          {(["hybrid", "dark", "satellite", "offline", "grid"] as BasemapMode[]).map((mode) => (
             <button
               key={mode}
               type="button"

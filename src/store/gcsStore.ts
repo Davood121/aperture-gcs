@@ -16,7 +16,7 @@ import {
 
 export type WorkspaceTab = "tactical" | "parameters" | "replay" | "setup";
 export type MapTool = "select" | "waypoint" | "survey" | "fly_here" | "measure";
-export type BasemapMode = "dark" | "offline" | "satellite" | "grid";
+export type BasemapMode = "hybrid" | "dark" | "satellite" | "offline" | "grid";
 
 export interface TelemetryHistoryPoint {
   alt: number;
@@ -144,7 +144,7 @@ interface GcsState {
 export const useGcsStore = create<GcsState>((set, get) => ({
   activeTab: "tactical",
   mapTool: "select",
-  basemapMode: "dark",
+  basemapMode: "hybrid",
   dbVehicles: [],
   dbLoaded: false,
   mockVehicles: INITIAL_MOCK_MARKERS,
