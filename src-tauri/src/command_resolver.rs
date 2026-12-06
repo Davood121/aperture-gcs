@@ -4,6 +4,7 @@ use tauri::State;
 
 use crate::airspace::{AirspaceStatus, check_airspace};
 use crate::database::DbState;
+use crate::emcon::EmconState;
 use crate::mavlink_engine::{OutboundCommand, VehicleRawState};
 use crate::models::{
     FeasibilityResult, MissionCard, MissionConstraints, MissionTask, OperatorIntent,
@@ -272,9 +273,23 @@ async fn dispatch_intent_to_vehicles(
 pub async fn execute_intent(
     db: State<'_, DbState>,
     runtime: State<'_, MavlinkRuntime>,
+    emcon: State<'_, EmconState>,
     intent: OperatorIntent,
     card_ids: Option<Vec<String>>,
 ) -> Result<FeasibilityResult, String> {
+    if emcon.is_active() {
+        return Ok(FeasibilityResult {
+            intent,
+            feasible: false,
+            vehicle_checks: vec![VehicleFeasibility {
+                vehicle_id: 0,
+                can_comply: false,
+                blockers: vec!["EMCON Active: Radio Silence engaged.".to_string()],
+            }],
+            global_warnings: vec!["EMCON Active: all outgoing RF/MAVLink commands blocked.".to_string()],
+        });
+    }
+
     let ids = card_ids.unwrap_or_default();
     let cards = load_target_cards(&db, &ids)?;
     let vehicles_snapshot = runtime.vehicles.read().await.clone();

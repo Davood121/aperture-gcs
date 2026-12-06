@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use mavlink::dialects::ardupilotmega::{
@@ -112,6 +113,7 @@ pub fn start_mavlink_engine(
     vehicles: VehicleStateMap,
     agg_tx: mpsc::Sender<MavMessage>,
     tlog: Arc<TlogRecorder>,
+    emcon_active: Arc<AtomicBool>,
 ) -> MavlinkEngineHandle {
     let (cmd_tx, cmd_rx) = mpsc::channel::<OutboundCommand>(64);
     let (stop_tx, stop_rx) = watch::channel(false);
@@ -128,6 +130,7 @@ pub fn start_mavlink_engine(
             cmd_rx,
             stop_rx,
             tlog,
+            emcon_active,
         )
         .await;
     });
@@ -168,6 +171,7 @@ async fn run_connection_loop(
     mut cmd_rx: mpsc::Receiver<OutboundCommand>,
     mut stop_rx: watch::Receiver<bool>,
     tlog: Arc<TlogRecorder>,
+    emcon_active: Arc<AtomicBool>,
 ) {
     let mut backoff_secs = 1u64;
 
@@ -199,15 +203,17 @@ async fn run_connection_loop(
                             }
                         }
                         _ = hb_interval.tick() => {
-                            let hb = MavMessage::HEARTBEAT(HEARTBEAT_DATA {
-                                custom_mode: 0,
-                                mavtype: MavType::MAV_TYPE_GCS,
-                                autopilot: MavAutopilot::MAV_AUTOPILOT_INVALID,
-                                base_mode: MavModeFlag::empty(),
-                                system_status: MavState::MAV_STATE_ACTIVE,
-                                mavlink_version: 3,
-                            });
-                            let _ = conn.send(&gcs_header, &hb).await;
+                            if !emcon_active.load(Ordering::Relaxed) {
+                                let hb = MavMessage::HEARTBEAT(HEARTBEAT_DATA {
+                                    custom_mode: 0,
+                                    mavtype: MavType::MAV_TYPE_GCS,
+                                    autopilot: MavAutopilot::MAV_AUTOPILOT_INVALID,
+                                    base_mode: MavModeFlag::empty(),
+                                    system_status: MavState::MAV_STATE_ACTIVE,
+                                    mavlink_version: 3,
+                                });
+                                let _ = conn.send(&gcs_header, &hb).await;
+                            }
                         }
                         _ = timeout_interval.tick() => {
                             let mut map = vehicles.write().await;
@@ -218,8 +224,10 @@ async fn run_connection_loop(
                             }
                         }
                         Some(cmd) = cmd_rx.recv() => {
-                            let msg = build_command_message(cmd);
-                            let _ = conn.send(&gcs_header, &msg).await;
+                            if !emcon_active.load(Ordering::Relaxed) {
+                                let msg = build_command_message(cmd);
+                                let _ = conn.send(&gcs_header, &msg).await;
+                            }
                         }
                         recv_res = conn.recv() => {
                             match recv_res {
@@ -231,7 +239,7 @@ async fn run_connection_loop(
                                         let map = vehicles.read().await;
                                         !map.contains_key(&header.system_id)
                                     };
-                                    if is_new_vehicle {
+                                    if is_new_vehicle && !emcon_active.load(Ordering::Relaxed) {
                                         let req = MavMessage::REQUEST_DATA_STREAM(
                                             REQUEST_DATA_STREAM_DATA {
                                                 target_system: header.system_id,

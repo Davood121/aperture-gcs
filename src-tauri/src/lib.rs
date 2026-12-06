@@ -3,6 +3,7 @@ mod airspace;
 mod alerts;
 mod command_resolver;
 mod database;
+mod emcon;
 mod mavlink_engine;
 mod models;
 mod telemetry_aggregator;
@@ -16,6 +17,7 @@ use mavlink::dialects::ardupilotmega::MavMessage;
 use tauri::{Manager, State};
 use tokio::sync::{Mutex, RwLock, mpsc};
 
+use crate::emcon::EmconState;
 use crate::mavlink_engine::{
     MavlinkEngineHandle, OutboundCommand, VehicleStateMap, list_available_serial_ports,
     normalize_address, start_mavlink_engine,
@@ -65,6 +67,7 @@ impl MavlinkRuntime {
 #[tauri::command]
 async fn start_mavlink_connection(
     runtime: State<'_, MavlinkRuntime>,
+    emcon: State<'_, EmconState>,
     link_type: String,
     address: String,
 ) -> Result<(), String> {
@@ -79,6 +82,7 @@ async fn start_mavlink_connection(
         runtime.vehicles.clone(),
         runtime.agg_tx.clone(),
         runtime.tlog.clone(),
+        emcon.0.clone(),
     );
     guard.insert(key, handle);
     Ok(())
@@ -110,34 +114,45 @@ fn list_serial_ports() -> Result<Vec<String>, String> {
 
 async fn send_outbound(
     runtime: &State<'_, MavlinkRuntime>,
+    emcon: &State<'_, EmconState>,
     system_id: u8,
     cmd: OutboundCommand,
 ) -> Result<(), String> {
+    if emcon.is_active() {
+        return Err("EMCON Active: Radio Silence engaged".to_string());
+    }
     runtime.send_to_vehicle(system_id, cmd).await
 }
 
 #[tauri::command]
-async fn arm_vehicle(runtime: State<'_, MavlinkRuntime>, system_id: u8) -> Result<(), String> {
-    send_outbound(&runtime, system_id, OutboundCommand::Arm { system_id, arm: true }).await
+async fn arm_vehicle(
+    runtime: State<'_, MavlinkRuntime>,
+    emcon: State<'_, EmconState>,
+    system_id: u8,
+) -> Result<(), String> {
+    send_outbound(&runtime, &emcon, system_id, OutboundCommand::Arm { system_id, arm: true }).await
 }
 
 #[tauri::command]
 async fn set_flight_mode(
     runtime: State<'_, MavlinkRuntime>,
+    emcon: State<'_, EmconState>,
     system_id: u8,
     mode: String,
 ) -> Result<(), String> {
-    send_outbound(&runtime, system_id, OutboundCommand::SetMode { system_id, mode }).await
+    send_outbound(&runtime, &emcon, system_id, OutboundCommand::SetMode { system_id, mode }).await
 }
 
 #[tauri::command]
 async fn takeoff(
     runtime: State<'_, MavlinkRuntime>,
+    emcon: State<'_, EmconState>,
     system_id: u8,
     altitude_m: f32,
 ) -> Result<(), String> {
     send_outbound(
         &runtime,
+        &emcon,
         system_id,
         OutboundCommand::Takeoff {
             system_id,
@@ -148,16 +163,21 @@ async fn takeoff(
 }
 
 #[tauri::command]
-async fn land(runtime: State<'_, MavlinkRuntime>, system_id: u8) -> Result<(), String> {
-    send_outbound(&runtime, system_id, OutboundCommand::Land { system_id }).await
+async fn land(
+    runtime: State<'_, MavlinkRuntime>,
+    emcon: State<'_, EmconState>,
+    system_id: u8,
+) -> Result<(), String> {
+    send_outbound(&runtime, &emcon, system_id, OutboundCommand::Land { system_id }).await
 }
 
 #[tauri::command]
 async fn return_to_launch(
     runtime: State<'_, MavlinkRuntime>,
+    emcon: State<'_, EmconState>,
     system_id: u8,
 ) -> Result<(), String> {
-    send_outbound(&runtime, system_id, OutboundCommand::ReturnToLaunch { system_id }).await
+    send_outbound(&runtime, &emcon, system_id, OutboundCommand::ReturnToLaunch { system_id }).await
 }
 
 #[tauri::command]
@@ -227,6 +247,7 @@ pub fn run() {
                 latest_snapshot.clone(),
             );
 
+            app.manage(EmconState::new());
             app.manage(MavlinkRuntime {
                 vehicles,
                 agg_tx,
@@ -261,6 +282,8 @@ pub fn run() {
             stop_video_stream,
             check_airspace_cmd,
             get_remote_id_status,
+            emcon::toggle_emcon,
+            emcon::get_emcon_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -284,6 +307,7 @@ mod sitl_tests {
             vehicles.clone(),
             agg_tx.clone(),
             tlog.clone(),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
 
         // Drain agg_rx in background so channel doesn't fill
@@ -435,6 +459,7 @@ mod sitl_tests {
             vehicles.clone(),
             agg_tx,
             tlog,
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
         let _drain = tokio::spawn(async move {
             while agg_rx.recv().await.is_some() {}
@@ -498,6 +523,7 @@ mod sitl_tests {
         // B: Connect to both 14550 and 14560
         {
             let mut handles = runtime.active_handles.lock().await;
+            let emcon_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
             handles.insert(
                 "udpin:0.0.0.0:14550".to_string(),
                 start_mavlink_engine(
@@ -506,6 +532,7 @@ mod sitl_tests {
                     vehicles.clone(),
                     agg_tx.clone(),
                     tlog.clone(),
+                    emcon_flag.clone(),
                 ),
             );
             handles.insert(
@@ -516,6 +543,7 @@ mod sitl_tests {
                     vehicles.clone(),
                     agg_tx.clone(),
                     tlog.clone(),
+                    emcon_flag,
                 ),
             );
         }
