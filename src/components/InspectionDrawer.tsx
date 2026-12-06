@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../lib/ipc";
 import { useGcsStore } from "../store/gcsStore";
+import { VideoViewport } from "./VideoViewport";
 
 export function PfdHud({
   roll,
@@ -182,6 +183,7 @@ export function InspectionDrawer() {
     );
 
   const [cmdError, setCmdError] = useState<string | null>(null);
+  const [cameraFeedOn, setCameraFeedOn] = useState(false);
 
   const live =
     liveVehicles.find((v) => v.id === selectedVehicleId) ?? liveVehicles[0];
@@ -232,13 +234,41 @@ export function InspectionDrawer() {
         </button>
       </div>
 
-      <PfdHud
-        roll={telemetry.roll}
-        pitch={telemetry.pitch}
-        yaw={telemetry.yaw}
-        altRel={telemetry.alt_relative}
-        groundspeed={telemetry.groundspeed}
-      />
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() =>
+            void runCmd(async () => {
+              if (cameraFeedOn) {
+                await api.stopVideoStream();
+                setCameraFeedOn(false);
+              } else {
+                await api.startVideoStream(5600);
+                setCameraFeedOn(true);
+              }
+            })
+          }
+          className={`w-full py-1.5 px-3 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+            cameraFeedOn
+              ? "bg-emerald-500/20 text-emerald-200 border-emerald-500/45"
+              : "bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700"
+          }`}
+        >
+          Camera Feed: {cameraFeedOn ? "ON (UDP 5600)" : "OFF"}
+        </button>
+      </div>
+
+      {cameraFeedOn ? (
+        <VideoViewport active={cameraFeedOn} />
+      ) : (
+        <PfdHud
+          roll={telemetry.roll}
+          pitch={telemetry.pitch}
+          yaw={telemetry.yaw}
+          altRel={telemetry.alt_relative}
+          groundspeed={telemetry.groundspeed}
+        />
+      )}
 
       {/* Quick Flight Command Bar */}
       <div className="grid grid-cols-5 gap-1.5">

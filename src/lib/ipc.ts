@@ -132,6 +132,18 @@ export interface ConfigManifest {
   signature: string;
 }
 
+export interface VideoFramePayload {
+  width: number;
+  height: number;
+  data: string;
+}
+
+export interface Detection {
+  class: string;
+  bbox: [number, number, number, number];
+  confidence: number;
+}
+
 export const api = {
   getVehicles: (): Promise<Vehicle[]> => invoke<Vehicle[]>("get_vehicles"),
   saveMission: (mission: MissionCard): Promise<void> =>
@@ -171,6 +183,10 @@ export const api = {
     cardIds: string[]
   ): Promise<FeasibilityResult> =>
     invoke<FeasibilityResult>("force_execute_intent", { intent, cardIds }),
+  startVideoStream: (port: number): Promise<void> =>
+    invoke<void>("start_video_stream", { port }),
+  stopVideoStream: (): Promise<void> =>
+    invoke<void>("stop_video_stream"),
 };
 
 export const events = {
@@ -184,6 +200,18 @@ export const events = {
     handler: (snapshot: TelemetrySnapshot) => void
   ): Promise<UnlistenFn> =>
     listen<TelemetrySnapshot>("telemetry_update", (event) => {
+      handler(event.payload);
+    }),
+  onVideoFrame: (
+    handler: (frame: VideoFramePayload) => void
+  ): Promise<UnlistenFn> =>
+    listen<VideoFramePayload>("video_frame", (event) => {
+      handler(event.payload);
+    }),
+  onAiDetections: (
+    handler: (detections: Detection[]) => void
+  ): Promise<UnlistenFn> =>
+    listen<Detection[]>("ai_detections", (event) => {
       handler(event.payload);
     }),
 };
