@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use tauri::State;
 
+use crate::airspace::{AirspaceStatus, check_airspace};
 use crate::database::DbState;
 use crate::mavlink_engine::{OutboundCommand, VehicleRawState};
 use crate::models::{
@@ -121,10 +122,16 @@ impl FeasibilityEngine {
                         blockers.push("Active failsafe: Link lost (>3s timeout).".to_string());
                     }
 
-                    // 4. Airspace authorization (mocked as true for Phase 2)
-                    let airspace_approved = true;
-                    if !airspace_approved {
-                        blockers.push("Airspace authorization not approved.".to_string());
+                    // 4. Airspace authorization via mock UTM NFZ check
+                    if let AirspaceStatus::Denied { reason } = check_airspace(state.lat, state.lon) {
+                        blockers.push(reason);
+                    }
+                    for card in cards.iter().filter(|c| c.assigned_vehicles.contains(&vid)) {
+                        for wp in &card.waypoints {
+                            if let AirspaceStatus::Denied { reason } = check_airspace(wp.lat, wp.lon) {
+                                blockers.push(format!("Waypoint #{}: {}", wp.seq, reason));
+                            }
+                        }
                     }
                 }
                 Some(_) => {}

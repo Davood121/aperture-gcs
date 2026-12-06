@@ -1,4 +1,5 @@
 mod ai_engine;
+mod airspace;
 mod alerts;
 mod command_resolver;
 mod database;
@@ -188,6 +189,19 @@ async fn stop_video_stream(video: State<'_, VideoEngineState>) -> Result<(), Str
     Ok(())
 }
 
+#[tauri::command]
+fn check_airspace_cmd(lat: f64, lon: f64) -> airspace::AirspaceStatus {
+    airspace::check_airspace(lat, lon)
+}
+
+#[tauri::command]
+async fn get_remote_id_status(
+    runtime: State<'_, MavlinkRuntime>,
+) -> Result<airspace::RemoteIdStatus, String> {
+    let map = runtime.vehicles.read().await;
+    Ok(airspace::check_remote_id(&map))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -245,6 +259,8 @@ pub fn run() {
             command_resolver::force_execute_intent,
             start_video_stream,
             stop_video_stream,
+            check_airspace_cmd,
+            get_remote_id_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
