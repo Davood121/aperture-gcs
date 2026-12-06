@@ -95,6 +95,8 @@ export interface VehicleTelemetry {
   id: number;
   lat: number;
   lon: number;
+  home_lat: number;
+  home_lon: number;
   alt_msl: number;
   alt_relative: number;
   roll: number;
@@ -143,8 +145,8 @@ export const api = {
     address: string
   ): Promise<void> =>
     invoke<void>("start_mavlink_connection", { linkType, address }),
-  stopMavlinkConnection: (): Promise<void> =>
-    invoke<void>("stop_mavlink_connection"),
+  stopMavlinkConnection: (address?: string): Promise<void> =>
+    invoke<void>("stop_mavlink_connection", { address: address ?? null }),
   listSerialPorts: (): Promise<string[]> =>
     invoke<string[]>("list_serial_ports"),
   armVehicle: (systemId: number): Promise<void> =>
@@ -159,6 +161,16 @@ export const api = {
     invoke<void>("return_to_launch", { systemId }),
   replayTlog: (path: string, speedMultiplier: number): Promise<void> =>
     invoke<void>("replay_tlog", { path, speedMultiplier }),
+  executeIntent: (
+    intent: OperatorIntent,
+    cardIds: string[]
+  ): Promise<FeasibilityResult> =>
+    invoke<FeasibilityResult>("execute_intent", { intent, cardIds }),
+  forceExecuteIntent: (
+    intent: OperatorIntent,
+    cardIds: string[]
+  ): Promise<FeasibilityResult> =>
+    invoke<FeasibilityResult>("force_execute_intent", { intent, cardIds }),
 };
 
 export const events = {

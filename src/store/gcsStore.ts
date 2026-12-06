@@ -1,7 +1,9 @@
 import { create } from "zustand";
 import {
   api,
+  type FeasibilityResult,
   type MissionCard,
+  type OperatorIntent,
   type TelemetryAlert,
   type TelemetrySnapshot,
   type Vehicle,
@@ -24,6 +26,8 @@ const INITIAL_MOCK_MARKERS: MockVehicleMarker[] = [
       id: 1,
       lat: 37.6213,
       lon: -122.379,
+      home_lat: 37.62,
+      home_lon: -122.38,
       alt_msl: 0,
       alt_relative: 0,
       roll: 0,
@@ -45,72 +49,40 @@ const INITIAL_MOCK_MARKERS: MockVehicleMarker[] = [
   },
 ];
 
-const INITIAL_MOCK_MISSIONS: MissionCard[] = [
-  {
-    id: "m-101",
-    name: "Perimeter Recon Alpha",
-    assigned_vehicles: [1],
-    task: "Survey",
-    waypoints: [],
-    completion_percent: 68,
-    constraints: {
-      min_battery_reserve: 25,
-      max_link_latency_ms: 180,
-      airspace_authorization: "CLASS-G-CLEAR",
-      geofence_id: null,
-    },
-  },
-  {
-    id: "m-102",
-    name: "Thermal Grid Sweep",
-    assigned_vehicles: [2],
-    task: "Inspect",
-    waypoints: [],
-    completion_percent: 42,
-    constraints: {
-      min_battery_reserve: 20,
-      max_link_latency_ms: 200,
-      airspace_authorization: "LAANC-400FT",
-      geofence_id: null,
-    },
-  },
-  {
-    id: "m-103",
-    name: "Comms Relay Orbit",
-    assigned_vehicles: [3],
-    task: "Relay",
-    waypoints: [],
-    completion_percent: 91,
-    constraints: {
-      min_battery_reserve: 30,
-      max_link_latency_ms: 120,
-      airspace_authorization: "CLASS-G-CLEAR",
-      geofence_id: null,
-    },
-  },
-];
-
 interface GcsState {
   dbVehicles: Vehicle[];
   dbLoaded: boolean;
   mockVehicles: MockVehicleMarker[];
   liveVehicles: VehicleTelemetry[];
-  mockMissions: MissionCard[];
+  missions: MissionCard[];
+  selectedCardIds: string[];
   selectedVehicleId: number;
   drawerOpen: boolean;
   connectionModalOpen: boolean;
+  activeConnections: string[];
   connected: boolean;
   connectionLabel: string;
   linkQuality: number;
   activeAlerts: TelemetryAlert[];
   lastTelemetry: TelemetrySnapshot | null;
+  pendingConsequence: {
+    result: FeasibilityResult;
+    cardIds: string[];
+  } | null;
+  rtlPreviewActive: boolean;
   initFromBackend: () => Promise<void>;
   selectVehicle: (id: number) => void;
   setDrawerOpen: (open: boolean) => void;
   setConnectionModalOpen: (open: boolean) => void;
   connectLink: (linkType: string, address: string) => Promise<void>;
-  disconnectLink: () => Promise<void>;
-  createMockMission: () => void;
+  disconnectLink: (address?: string) => Promise<void>;
+  toggleCardSelection: (id: string) => void;
+  clearCardSelection: () => void;
+  createMission: (name: string, assignedVehicleId: number) => Promise<void>;
+  executeMissionIntent: (intent: OperatorIntent) => Promise<void>;
+  forceExecutePending: () => Promise<void>;
+  cancelConsequence: () => void;
+  setRtlPreviewActive: (active: boolean) => void;
   applyTelemetrySnapshot: (snapshot: TelemetrySnapshot) => void;
 }
 
@@ -119,22 +91,33 @@ export const useGcsStore = create<GcsState>((set, get) => ({
   dbLoaded: false,
   mockVehicles: INITIAL_MOCK_MARKERS,
   liveVehicles: [],
-  mockMissions: INITIAL_MOCK_MISSIONS,
+  missions: [],
+  selectedCardIds: [],
   selectedVehicleId: 1,
   drawerOpen: true,
   connectionModalOpen: false,
+  activeConnections: [],
   connected: false,
   connectionLabel: "OFFLINE",
   linkQuality: 0,
   activeAlerts: [],
   lastTelemetry: null,
+  pendingConsequence: null,
+  rtlPreviewActive: false,
 
   initFromBackend: async () => {
     try {
-      const vehicles = await api.getVehicles();
-      set({ dbVehicles: vehicles, dbLoaded: true });
+      const [vehicles, loadedMissions] = await Promise.all([
+        api.getVehicles(),
+        api.loadMissions(),
+      ]);
+      set({
+        dbVehicles: vehicles,
+        missions: loadedMissions,
+        dbLoaded: true,
+      });
     } catch (err) {
-      console.error("Failed to load vehicles from backend:", err);
+      console.error("Failed to load backend state:", err);
       set({ dbLoaded: true });
     }
   },
@@ -147,40 +130,109 @@ export const useGcsStore = create<GcsState>((set, get) => ({
 
   connectLink: async (linkType, address) => {
     await api.startMavlinkConnection(linkType, address);
-    set({
-      connected: true,
-      connectionLabel: `${linkType.toUpperCase()} ${address}`,
-      connectionModalOpen: false,
+    set((state) => {
+      const next = state.activeConnections.includes(address)
+        ? state.activeConnections
+        : [...state.activeConnections, address];
+      return {
+        activeConnections: next,
+        connected: next.length > 0,
+        connectionLabel:
+          next.length > 1 ? `${next.length} LINKS` : address,
+        connectionModalOpen: false,
+      };
     });
   },
 
-  disconnectLink: async () => {
-    await api.stopMavlinkConnection();
-    set({
-      connected: false,
-      connectionLabel: "OFFLINE",
-      linkQuality: 0,
+  disconnectLink: async (address) => {
+    await api.stopMavlinkConnection(address);
+    set((state) => {
+      const next = address
+        ? state.activeConnections.filter((c) => c !== address)
+        : [];
+      return {
+        activeConnections: next,
+        connected: next.length > 0,
+        connectionLabel:
+          next.length === 0
+            ? "OFFLINE"
+            : next.length === 1
+              ? next[0]
+              : `${next.length} LINKS`,
+        linkQuality: next.length === 0 ? 0 : state.linkQuality,
+      };
     });
   },
 
-  createMockMission: () => {
-    const count = get().mockMissions.length + 1;
-    const nextMission: MissionCard = {
-      id: `m-${100 + count}`,
-      name: `Sector Patrol #${count}`,
-      assigned_vehicles: [((count - 1) % 3) + 1],
-      task: "Patrol",
+  toggleCardSelection: (id) =>
+    set((state) => {
+      const exists = state.selectedCardIds.includes(id);
+      return {
+        selectedCardIds: exists
+          ? state.selectedCardIds.filter((c) => c !== id)
+          : [...state.selectedCardIds, id],
+      };
+    }),
+
+  clearCardSelection: () => set({ selectedCardIds: [], rtlPreviewActive: false }),
+
+  createMission: async (name, assignedVehicleId) => {
+    const mission: MissionCard = {
+      id: crypto.randomUUID(),
+      name: name.trim() || `Mission SYSID ${assignedVehicleId}`,
+      assigned_vehicles: [assignedVehicleId],
+      task: "Survey",
       waypoints: [],
       completion_percent: 0,
       constraints: {
         min_battery_reserve: 20,
-        max_link_latency_ms: 250,
-        airspace_authorization: "PENDING",
+        max_link_latency_ms: 500,
+        airspace_authorization: "APPROVED",
         geofence_id: null,
       },
     };
-    set((state) => ({ mockMissions: [...state.mockMissions, nextMission] }));
+    await api.saveMission(mission);
+    set((state) => ({ missions: [mission, ...state.missions] }));
   },
+
+  executeMissionIntent: async (intent) => {
+    const cardIds = get().selectedCardIds;
+    if (cardIds.length === 0) return;
+
+    if (intent === "ReturnToLaunch") {
+      set({ rtlPreviewActive: true });
+    }
+
+    const result = await api.executeIntent(intent, cardIds);
+    if (!result.feasible) {
+      set({
+        pendingConsequence: { result, cardIds },
+      });
+    } else {
+      set({
+        pendingConsequence: null,
+        rtlPreviewActive: intent === "ReturnToLaunch",
+      });
+    }
+  },
+
+  forceExecutePending: async () => {
+    const pending = get().pendingConsequence;
+    if (!pending) return;
+    await api.forceExecuteIntent(pending.result.intent, pending.cardIds);
+    set({
+      pendingConsequence: null,
+      rtlPreviewActive: pending.result.intent === "ReturnToLaunch",
+    });
+  },
+
+  cancelConsequence: () =>
+    set({
+      pendingConsequence: null,
+      rtlPreviewActive: false,
+    }),
+
+  setRtlPreviewActive: (active) => set({ rtlPreviewActive: active }),
 
   applyTelemetrySnapshot: (snapshot) =>
     set((state) => ({

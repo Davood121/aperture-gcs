@@ -1,10 +1,13 @@
+import { useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import type { MissionCard } from "../lib/ipc";
 import { useGcsStore } from "../store/gcsStore";
 
 function CompletionRing({ percent }: { percent: number }) {
   const radius = 16;
   const circumference = 2 * Math.PI * radius;
-  const offset = circumference - (Math.max(0, Math.min(100, percent)) / 100) * circumference;
+  const offset =
+    circumference - (Math.max(0, Math.min(100, percent)) / 100) * circumference;
 
   return (
     <div className="relative flex items-center justify-center w-10 h-10 shrink-0">
@@ -36,23 +39,50 @@ function CompletionRing({ percent }: { percent: number }) {
   );
 }
 
-function MissionCardComponent({ mission }: { mission: MissionCard }) {
+function MissionCardComponent({
+  mission,
+  selected,
+  onToggle,
+}: {
+  mission: MissionCard;
+  selected: boolean;
+  onToggle: () => void;
+}) {
   const taskLabel =
     typeof mission.task === "string" ? mission.task : mission.task.Custom;
 
   return (
-    <div className="rounded-xl bg-slate-900/80 border border-slate-800/90 hover:border-cyan-500/40 p-3 transition-colors">
+    <button
+      type="button"
+      onClick={onToggle}
+      className={`w-full text-left rounded-xl p-3 transition-colors border cursor-pointer ${
+        selected
+          ? "bg-cyan-950/45 border-cyan-400/70 shadow-[0_0_16px_rgba(34,211,238,0.18)]"
+          : "bg-slate-900/80 border-slate-800/90 hover:border-cyan-500/40"
+      }`}
+    >
       <div className="flex items-start justify-between gap-2.5">
         <div className="min-w-0">
-          <div className="text-xs font-semibold text-slate-100 truncate">
-            {mission.name}
+          <div className="flex items-center gap-2">
+            <span
+              className={`w-3.5 h-3.5 rounded border flex items-center justify-center text-[9px] font-bold ${
+                selected
+                  ? "bg-cyan-400 border-cyan-300 text-slate-950"
+                  : "border-slate-600 bg-slate-950"
+              }`}
+            >
+              {selected ? "✓" : ""}
+            </span>
+            <span className="text-xs font-semibold text-slate-100 truncate">
+              {mission.name}
+            </span>
           </div>
-          <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+          <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
             <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
               {taskLabel}
             </span>
             <span className="text-[10px] font-mono text-slate-400">
-              UAV {mission.assigned_vehicles.map((id) => `#${id}`).join(", ")}
+              SYSID {mission.assigned_vehicles.join(", ")}
             </span>
           </div>
         </div>
@@ -63,42 +93,170 @@ function MissionCardComponent({ mission }: { mission: MissionCard }) {
         <span>BAT ≥ {mission.constraints.min_battery_reserve}%</span>
         <span>{mission.constraints.airspace_authorization}</span>
       </div>
-    </div>
+    </button>
   );
 }
 
 export function MissionRail() {
-  const { mockMissions, createMockMission } = useGcsStore();
+  const {
+    missions,
+    selectedCardIds,
+    toggleCardSelection,
+    clearCardSelection,
+    createMission,
+    executeMissionIntent,
+    setRtlPreviewActive,
+  } = useGcsStore(
+    useShallow((s) => ({
+      missions: s.missions,
+      selectedCardIds: s.selectedCardIds,
+      toggleCardSelection: s.toggleCardSelection,
+      clearCardSelection: s.clearCardSelection,
+      createMission: s.createMission,
+      executeMissionIntent: s.executeMissionIntent,
+      setRtlPreviewActive: s.setRtlPreviewActive,
+    }))
+  );
+
+  const [showCreator, setShowCreator] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newSysId, setNewSysId] = useState("1");
+  const [error, setError] = useState<string | null>(null);
+
+  const handleCreate = async () => {
+    const vid = Math.max(1, Number.parseInt(newSysId, 10) || 1);
+    const label = newName.trim() || `Recon Asset #${vid}`;
+    await createMission(label, vid);
+    setNewName("");
+    setNewSysId(String(vid === 1 ? 2 : 1));
+    setShowCreator(false);
+  };
+
+  const runGroupIntent = async (
+    intent: "Hold" | "Resume" | "ReturnToLaunch"
+  ) => {
+    setError(null);
+    try {
+      await executeMissionIntent(intent);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
 
   return (
-    <aside className="w-76 shrink-0 border-r border-slate-800/80 bg-slate-950/85 backdrop-blur-md flex flex-col z-10">
+    <aside className="relative w-76 shrink-0 border-r border-slate-800/80 bg-slate-950/85 backdrop-blur-md flex flex-col z-10">
       <div className="px-4 py-3 border-b border-slate-800/80 flex items-center justify-between">
         <div>
           <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-300">
             Mission Rail
           </h2>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            {mockMissions.length} active taskings
+            {missions.length} taskings · {selectedCardIds.length} selected
           </p>
         </div>
-        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-400">
-          PHASE 0
-        </span>
+        {selectedCardIds.length > 0 ? (
+          <button
+            type="button"
+            onClick={clearCardSelection}
+            className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 hover:text-white cursor-pointer"
+          >
+            CLEAR
+          </button>
+        ) : (
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-400">
+            FLEET
+          </span>
+        )}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-        {mockMissions.map((mission) => (
-          <MissionCardComponent key={mission.id} mission={mission} />
+      <div className="flex-1 overflow-y-auto p-3 space-y-2.5 pb-24">
+        {missions.length === 0 && (
+          <div className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
+            No missions persisted yet. Create a Mission Card and assign a SYSID.
+          </div>
+        )}
+        {missions.map((mission) => (
+          <MissionCardComponent
+            key={mission.id}
+            mission={mission}
+            selected={selectedCardIds.includes(mission.id)}
+            onToggle={() => toggleCardSelection(mission.id)}
+          />
         ))}
       </div>
 
-      <div className="p-3 border-t border-slate-800/80">
+      {error && (
+        <div className="mx-3 mb-2 rounded-lg bg-rose-950/60 border border-rose-500/40 px-2.5 py-1.5 text-[11px] font-mono text-rose-200">
+          {error}
+        </div>
+      )}
+
+      {/* Floating Fleet Action Bar when cards are selected */}
+      {selectedCardIds.length > 0 && (
+        <div className="mx-3 mb-2 rounded-xl bg-slate-900/95 border border-cyan-500/40 shadow-xl p-2 grid grid-cols-3 gap-1.5">
+          <button
+            type="button"
+            onClick={() => void runGroupIntent("Hold")}
+            className="py-2 rounded-lg text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/35 cursor-pointer"
+          >
+            Hold All
+          </button>
+          <button
+            type="button"
+            onClick={() => void runGroupIntent("Resume")}
+            className="py-2 rounded-lg text-[11px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-500/35 cursor-pointer"
+          >
+            Resume All
+          </button>
+          <button
+            type="button"
+            onMouseEnter={() => setRtlPreviewActive(true)}
+            onMouseLeave={() => setRtlPreviewActive(false)}
+            onClick={() => void runGroupIntent("ReturnToLaunch")}
+            className="py-2 rounded-lg text-[11px] font-semibold bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/40 cursor-pointer"
+          >
+            RTL All
+          </button>
+        </div>
+      )}
+
+      <div className="p-3 border-t border-slate-800/80 space-y-2">
+        {showCreator && (
+          <div className="rounded-xl bg-slate-900/90 border border-slate-800 p-2.5 space-y-2">
+            <input
+              type="text"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Mission name (e.g. Sector Alpha)"
+              className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-slate-100 focus:outline-none focus:border-cyan-400"
+            />
+            <div className="flex items-center gap-2">
+              <label className="text-[11px] text-slate-400">SYSID</label>
+              <input
+                type="number"
+                min={1}
+                max={254}
+                value={newSysId}
+                onChange={(e) => setNewSysId(e.target.value)}
+                className="w-20 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
+              />
+              <button
+                type="button"
+                onClick={() => void handleCreate()}
+                className="flex-1 py-1.5 rounded bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-semibold cursor-pointer"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        )}
+
         <button
           type="button"
-          onClick={createMockMission}
+          onClick={() => setShowCreator(!showCreator)}
           className="w-full py-2.5 px-3 rounded-lg text-xs font-semibold tracking-wide bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/35 transition-colors cursor-pointer"
         >
-          + Create Mission
+          {showCreator ? "Close Creator" : "+ Create Mission"}
         </button>
       </div>
     </aside>

@@ -7,6 +7,7 @@ import { MissionRail } from "./components/MissionRail";
 import { SituationMap } from "./components/SituationMap";
 import { InspectionDrawer } from "./components/InspectionDrawer";
 import { ConnectionModal } from "./components/ConnectionModal";
+import { ConsequenceModal } from "./components/ConsequenceModal";
 
 function App() {
   const initFromBackend = useGcsStore((s) => s.initFromBackend);
@@ -38,6 +39,7 @@ function App() {
         <InspectionDrawer />
       </div>
       <ConnectionModal />
+      <ConsequenceModal />
     </div>
   );
 }
