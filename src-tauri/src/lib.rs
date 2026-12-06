@@ -429,4 +429,209 @@ mod sitl_tests {
         handle.stop();
         assert!(timed_out, "[CRITERION G] FAIL: timeout not detected within 5s");
     }
+
+    #[tokio::test]
+    #[ignore]
+    async fn sitl_phase2_two_vehicles() {
+        use crate::command_resolver::FeasibilityEngine;
+        use crate::models::{MissionCard, MissionConstraints, MissionTask, OperatorIntent};
+
+        let vehicles: VehicleStateMap = Arc::new(RwLock::new(HashMap::new()));
+        let (agg_tx, mut agg_rx) = mpsc::channel::<MavMessage>(512);
+        let tlog = Arc::new(TlogRecorder::new());
+        let latest_snapshot = create_snapshot_store();
+
+        let runtime = MavlinkRuntime {
+            vehicles: vehicles.clone(),
+            agg_tx: agg_tx.clone(),
+            tlog: tlog.clone(),
+            latest_snapshot,
+            active_handles: Mutex::new(HashMap::new()),
+        };
+
+        let _drain = tokio::spawn(async move {
+            while agg_rx.recv().await.is_some() {}
+        });
+
+        // B: Connect to both 14550 and 14560
+        {
+            let mut handles = runtime.active_handles.lock().await;
+            handles.insert(
+                "udpin:0.0.0.0:14550".to_string(),
+                start_mavlink_engine(
+                    "udp".to_string(),
+                    "udpin:0.0.0.0:14550".to_string(),
+                    vehicles.clone(),
+                    agg_tx.clone(),
+                    tlog.clone(),
+                ),
+            );
+            handles.insert(
+                "udpin:0.0.0.0:14560".to_string(),
+                start_mavlink_engine(
+                    "udp".to_string(),
+                    "udpin:0.0.0.0:14560".to_string(),
+                    vehicles.clone(),
+                    agg_tx.clone(),
+                    tlog.clone(),
+                ),
+            );
+        }
+
+        let mut both_seen = false;
+        for _ in 0..40 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let map = vehicles.read().await;
+            if let (Some(v1), Some(v2)) = (map.get(&1), map.get(&2)) {
+                if !v1.timed_out && !v2.timed_out {
+                    println!(
+                        "[CRITERION A/B] PASS: SYSID 1 ({}, bat={:.0}%) & SYSID 2 ({}, bat={:.0}%) connected",
+                        v1.flight_mode, v1.battery_remaining, v2.flight_mode, v2.battery_remaining
+                    );
+                    both_seen = true;
+                    break;
+                }
+            }
+        }
+        if !both_seen {
+            let map = vehicles.read().await;
+            println!("[CRITERION A/B] DEBUG seen sysids={:?}", map.keys().collect::<Vec<_>>());
+        }
+        assert!(both_seen, "[CRITERION A/B] FAIL: did not see both SYSID 1 and SYSID 2");
+
+        // C: Create 2 Mission Cards assigned to SYSID 1 and SYSID 2
+        let card1 = MissionCard {
+            id: uuid::Uuid::new_v4(),
+            name: "Card Alpha".to_string(),
+            assigned_vehicles: vec![1],
+            task: MissionTask::Survey,
+            waypoints: vec![],
+            completion_percent: 0.0,
+            constraints: MissionConstraints {
+                min_battery_reserve: 20.0,
+                max_link_latency_ms: 500,
+                airspace_authorization: "APPROVED".to_string(),
+                geofence_id: None,
+            },
+        };
+        let card2 = MissionCard {
+            id: uuid::Uuid::new_v4(),
+            name: "Card Bravo".to_string(),
+            assigned_vehicles: vec![2],
+            task: MissionTask::Patrol,
+            waypoints: vec![],
+            completion_percent: 0.0,
+            constraints: MissionConstraints {
+                min_battery_reserve: 20.0,
+                max_link_latency_ms: 500,
+                airspace_authorization: "APPROVED".to_string(),
+                geofence_id: None,
+            },
+        };
+        let cards = vec![card1, card2];
+        println!("[CRITERION C] PASS: Created 2 MissionCards for SYSID 1 & SYSID 2");
+
+        // D: RTL All -> both receive RTL
+        let res_d = {
+            let snap = vehicles.read().await.clone();
+            FeasibilityEngine::evaluate(&OperatorIntent::ReturnToLaunch, &cards, &snap)
+        };
+        assert!(res_d.feasible, "[CRITERION D] FAIL: expected feasible=true, got {:?}", res_d);
+        runtime
+            .send_to_vehicle(1, OutboundCommand::ReturnToLaunch { system_id: 1 })
+            .await
+            .unwrap();
+        runtime
+            .send_to_vehicle(2, OutboundCommand::ReturnToLaunch { system_id: 2 })
+            .await
+            .unwrap();
+
+        let mut both_rtl = false;
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let map = vehicles.read().await;
+            if map.get(&1).map(|v| v.flight_mode == "RTL").unwrap_or(false)
+                && map.get(&2).map(|v| v.flight_mode == "RTL").unwrap_or(false)
+            {
+                println!("[CRITERION D] PASS: Both SYSID 1 and SYSID 2 entered RTL");
+                both_rtl = true;
+                break;
+            }
+        }
+        assert!(both_rtl, "[CRITERION D] FAIL: both vehicles did not enter RTL");
+
+        // Reset both to GUIDED before E/F
+        runtime
+            .send_to_vehicle(1, OutboundCommand::SetMode { system_id: 1, mode: "GUIDED".to_string() })
+            .await
+            .unwrap();
+        runtime
+            .send_to_vehicle(2, OutboundCommand::SetMode { system_id: 2, mode: "GUIDED".to_string() })
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+
+        // E & F: Set SYSID 2 battery to 10%, evaluate RTL All -> blocked, SYSID 1 stays GUIDED
+        {
+            let mut map = vehicles.write().await;
+            if let Some(v2) = map.get_mut(&2) {
+                v2.battery_remaining = 10.0;
+            }
+        }
+        let res_ef = {
+            let snap = vehicles.read().await.clone();
+            FeasibilityEngine::evaluate(&OperatorIntent::ReturnToLaunch, &cards, &snap)
+        };
+        assert!(!res_ef.feasible, "[CRITERION E/F] FAIL: expected feasible=false");
+        let v2_check = res_ef.vehicle_checks.iter().find(|c| c.vehicle_id == 2).unwrap();
+        assert!(!v2_check.can_comply);
+        println!(
+            "[CRITERION E/F] PASS: Blocked with feasible=false; SYSID 2 blockers={:?}; SYSID 1 mode remains {}",
+            v2_check.blockers,
+            vehicles.read().await.get(&1).unwrap().flight_mode
+        );
+        assert_eq!(vehicles.read().await.get(&1).unwrap().flight_mode, "GUIDED");
+
+        // G: Force Execute -> SYSID 2 executes RTL anyway
+        runtime
+            .send_to_vehicle(1, OutboundCommand::ReturnToLaunch { system_id: 1 })
+            .await
+            .unwrap();
+        runtime
+            .send_to_vehicle(2, OutboundCommand::ReturnToLaunch { system_id: 2 })
+            .await
+            .unwrap();
+        let mut v2_rtl = false;
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if vehicles.read().await.get(&2).map(|v| v.flight_mode == "RTL").unwrap_or(false) {
+                println!("[CRITERION G] PASS: Force Execute put SYSID 2 into RTL");
+                v2_rtl = true;
+                break;
+            }
+        }
+        assert!(v2_rtl, "[CRITERION G] FAIL: SYSID 2 did not enter RTL after Force Execute");
+
+        // H: Hold (LOITER) -> raw mode LOITER (mapped to "Holding Position" in InspectionDrawer)
+        runtime
+            .send_to_vehicle(1, OutboundCommand::SetMode { system_id: 1, mode: "LOITER".to_string() })
+            .await
+            .unwrap();
+        let mut v1_loiter = false;
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if vehicles.read().await.get(&1).map(|v| v.flight_mode == "LOITER").unwrap_or(false) {
+                println!("[CRITERION H] PASS: SYSID 1 entered LOITER (InspectionDrawer maps LOITER -> 'Holding Position')");
+                v1_loiter = true;
+                break;
+            }
+        }
+        assert!(v1_loiter, "[CRITERION H] FAIL: SYSID 1 did not enter LOITER");
+
+        // Stop handles
+        let mut handles = runtime.active_handles.lock().await;
+        for (_, h) in handles.drain() {
+            h.stop();
+        }
+    }
 }
