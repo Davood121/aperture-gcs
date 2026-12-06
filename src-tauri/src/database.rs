@@ -85,11 +85,66 @@ fn run_migrations(conn: &Connection) -> Result<(), String> {
             updated_at TEXT NOT NULL,
             PRIMARY KEY (vehicle_id, param_name)
         );
+
+        CREATE TABLE IF NOT EXISTS signing_keys (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            secret_hex TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
         ",
     )
     .map_err(|e| format!("failed to run SQLite migrations: {e}"))?;
 
     Ok(())
+}
+
+impl DbState {
+    pub fn get_or_create_signing_key(&self) -> Result<[u8; 32], String> {
+        let conn = self
+            .0
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+
+        let existing: Option<String> = conn
+            .query_row("SELECT secret_hex FROM signing_keys WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(|e| format!("failed to query signing key: {e}"))?;
+
+        if let Some(hex_str) = existing {
+            if let Some(key) = decode_hex_32(&hex_str) {
+                return Ok(key);
+            }
+        }
+
+        let mut key = [0u8; 32];
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        key[..16].copy_from_slice(a.as_bytes());
+        key[16..].copy_from_slice(b.as_bytes());
+
+        let hex_str: String = key.iter().map(|b| format!("{b:02x}")).collect();
+        conn.execute(
+            "INSERT OR REPLACE INTO signing_keys (id, secret_hex, created_at) VALUES (1, ?1, ?2)",
+            params![hex_str, Utc::now().to_rfc3339()],
+        )
+        .map_err(|e| format!("failed to store signing key: {e}"))?;
+
+        Ok(key)
+    }
+}
+
+fn decode_hex_32(s: &str) -> Option<[u8; 32]> {
+    if s.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, chunk) in s.as_bytes().chunks(2).enumerate() {
+        let str_byte = std::str::from_utf8(chunk).ok()?;
+        out[i] = u8::from_str_radix(str_byte, 16).ok()?;
+    }
+    Some(out)
 }
 
 #[tauri::command]

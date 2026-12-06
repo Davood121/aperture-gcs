@@ -66,12 +66,14 @@ impl MavlinkRuntime {
 
 #[tauri::command]
 async fn start_mavlink_connection(
+    db: State<'_, database::DbState>,
     runtime: State<'_, MavlinkRuntime>,
     emcon: State<'_, EmconState>,
     link_type: String,
     address: String,
 ) -> Result<(), String> {
     let key = normalize_address(&link_type, &address);
+    let signing_key = db.get_or_create_signing_key().ok();
     let mut guard = runtime.active_handles.lock().await;
     if let Some(prev) = guard.remove(&key) {
         prev.stop();
@@ -83,6 +85,7 @@ async fn start_mavlink_connection(
         runtime.agg_tx.clone(),
         runtime.tlog.clone(),
         emcon.0.clone(),
+        signing_key,
     );
     guard.insert(key, handle);
     Ok(())
@@ -308,6 +311,7 @@ mod sitl_tests {
             agg_tx.clone(),
             tlog.clone(),
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            None,
         );
 
         // Drain agg_rx in background so channel doesn't fill
@@ -460,6 +464,7 @@ mod sitl_tests {
             agg_tx,
             tlog,
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            None,
         );
         let _drain = tokio::spawn(async move {
             while agg_rx.recv().await.is_some() {}
@@ -533,6 +538,7 @@ mod sitl_tests {
                     agg_tx.clone(),
                     tlog.clone(),
                     emcon_flag.clone(),
+                    None,
                 ),
             );
             handles.insert(
@@ -544,6 +550,7 @@ mod sitl_tests {
                     agg_tx.clone(),
                     tlog.clone(),
                     emcon_flag,
+                    None,
                 ),
             );
         }

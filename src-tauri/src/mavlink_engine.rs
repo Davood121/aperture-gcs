@@ -7,7 +7,7 @@ use mavlink::dialects::ardupilotmega::{
     COMMAND_LONG_DATA, HEARTBEAT_DATA, MavAutopilot, MavCmd, MavMessage, MavModeFlag, MavState,
     MavType, REQUEST_DATA_STREAM_DATA,
 };
-use mavlink::{AsyncMavConnection, MavFrame, MavHeader, MavlinkVersion};
+use mavlink::{AsyncMavConnection, MavFrame, MavHeader, MavlinkVersion, SigningConfig};
 use tokio::sync::{RwLock, mpsc, watch};
 
 use crate::tlog_recorder::TlogRecorder;
@@ -114,6 +114,7 @@ pub fn start_mavlink_engine(
     agg_tx: mpsc::Sender<MavMessage>,
     tlog: Arc<TlogRecorder>,
     emcon_active: Arc<AtomicBool>,
+    signing_key: Option<[u8; 32]>,
 ) -> MavlinkEngineHandle {
     let (cmd_tx, cmd_rx) = mpsc::channel::<OutboundCommand>(64);
     let (stop_tx, stop_rx) = watch::channel(false);
@@ -131,6 +132,7 @@ pub fn start_mavlink_engine(
             stop_rx,
             tlog,
             emcon_active,
+            signing_key,
         )
         .await;
     });
@@ -172,6 +174,7 @@ async fn run_connection_loop(
     mut stop_rx: watch::Receiver<bool>,
     tlog: Arc<TlogRecorder>,
     emcon_active: Arc<AtomicBool>,
+    signing_key: Option<[u8; 32]>,
 ) {
     let mut backoff_secs = 1u64;
 
@@ -181,7 +184,10 @@ async fn run_connection_loop(
         }
 
         match mavlink::connect_async::<MavMessage>(&address).await {
-            Ok(conn) => {
+            Ok(mut conn) => {
+                if let Some(key) = signing_key {
+                    conn.setup_signing(Some(SigningConfig::new(key, 0, true, true)));
+                }
                 backoff_secs = 1;
                 let conn: Arc<Box<dyn AsyncMavConnection<MavMessage> + Sync + Send>> =
                     Arc::new(conn);
