@@ -69,6 +69,16 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
   version: 8,
   name: "Aperture Tactical Dark",
   sources: {
+    "carto-dark": {
+      type: "raster",
+      tiles: [
+        "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+        "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+        "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+    },
     "offline-mbtiles": {
       type: "raster",
       tiles: [MAP_TILE_URL],
@@ -133,10 +143,17 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
       paint: { "background-color": "#080f1c" },
     },
     {
+      id: "carto-dark-layer",
+      type: "raster",
+      source: "carto-dark",
+      paint: { "raster-opacity": 0.96 },
+    },
+    {
       id: "offline-mbtiles-layer",
       type: "raster",
       source: "offline-mbtiles",
-      paint: { "raster-opacity": 0.9 },
+      layout: { visibility: "none" },
+      paint: { "raster-opacity": 0.92 },
     },
     {
       id: "satellite-layer",
@@ -366,6 +383,7 @@ export function SituationMap() {
         map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
       }
     };
+    setVis("carto-dark-layer", basemapMode === "dark");
     setVis("offline-mbtiles-layer", basemapMode === "offline");
     setVis("satellite-layer", basemapMode === "satellite");
     setVis("sector-grid-minor", basemapMode === "grid");
@@ -604,8 +622,8 @@ export function SituationMap() {
         </div>
 
         {/* Basemap Switcher */}
-        <div className="pointer-events-auto flex items-center gap-1 rounded-xl bg-slate-950/90 backdrop-blur-md border border-slate-800 p-1 shadow-xl">
-          {(["offline", "satellite", "grid"] as BasemapMode[]).map((mode) => (
+        <div className="pointer-events-auto flex items-center gap-1 rounded-xl bg-slate-950/90 backdrop-blur-md border border-cyan-500/30 p-1 shadow-[0_0_10px_rgba(0,255,255,0.2)]">
+          {(["dark", "offline", "satellite", "grid"] as BasemapMode[]).map((mode) => (
             <button
               key={mode}
               type="button"
