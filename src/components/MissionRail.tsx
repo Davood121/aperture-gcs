@@ -163,7 +163,6 @@ export function MissionRail() {
     uploadMissionToVehicle,
     missionUploadProgress,
     liveVehicles,
-    mockVehicles,
     connected,
     executeMissionIntent,
     setRtlPreviewActive,
@@ -180,7 +179,6 @@ export function MissionRail() {
       uploadMissionToVehicle: s.uploadMissionToVehicle,
       missionUploadProgress: s.missionUploadProgress,
       liveVehicles: s.liveVehicles,
-      mockVehicles: s.mockVehicles,
       connected: s.connected,
       executeMissionIntent: s.executeMissionIntent,
       setRtlPreviewActive: s.setRtlPreviewActive,
@@ -240,7 +238,7 @@ export function MissionRail() {
 
       {/* Fleet Overview Summary Panel */}
       {(() => {
-        const assets = liveVehicles.length > 0 ? liveVehicles : mockVehicles.map((m) => m.telemetry);
+        const assets = liveVehicles;
         const totalAssets = assets.length;
         const activeLinks = connected ? liveVehicles.length : 0;
         const avgReadiness =
@@ -262,7 +260,7 @@ export function MissionRail() {
                 Fleet Overview
               </span>
               <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-200 border border-cyan-500/30">
-                {connected ? "LIVE LINK" : "DEMO SIM"}
+                {connected ? "LIVE LINK" : "STANDBY"}
               </span>
             </div>
             <div className="grid grid-cols-3 gap-1.5 text-center">

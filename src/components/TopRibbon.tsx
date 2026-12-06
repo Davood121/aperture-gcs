@@ -29,7 +29,6 @@ function fixTypeLabel(fixType: number): string {
 export function TopRibbon() {
   const {
     liveVehicles,
-    mockVehicles,
     selectedVehicleId,
     linkQuality,
     activeAlerts,
@@ -46,7 +45,6 @@ export function TopRibbon() {
   } = useGcsStore(
     useShallow((s) => ({
       liveVehicles: s.liveVehicles,
-      mockVehicles: s.mockVehicles,
       selectedVehicleId: s.selectedVehicleId,
       linkQuality: s.linkQuality,
       activeAlerts: s.activeAlerts,
@@ -73,9 +71,7 @@ export function TopRibbon() {
   }, []);
 
   const activeVehicle =
-    liveVehicles.find((v) => v.id === selectedVehicleId) ??
-    liveVehicles[0] ??
-    mockVehicles[0]?.telemetry;
+    liveVehicles.find((v) => v.id === selectedVehicleId) ?? liveVehicles[0];
 
   const criticalAlert = activeAlerts.find((a) => a.severity === "Critical");
   const readiness = activeVehicle
@@ -202,7 +198,7 @@ export function TopRibbon() {
               : "bg-slate-900/90 text-cyan-300 border-cyan-500/30"
           }`}
         >
-          {linkQuality > 0 ? "RID: OK" : "RID: DEMO"}
+          {linkQuality > 0 ? "RID: OK" : "RID: STANDBY"}
         </span>
         <span
           title={activeAlerts.map((a) => a.message).join("\n")}
