@@ -69,15 +69,21 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
   version: 8,
   name: "Aperture Tactical Dark",
   sources: {
-    "carto-dark": {
+    "esri-dark-base": {
       type: "raster",
       tiles: [
-        "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-        "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-        "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+        "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
       ],
       tileSize: 256,
-      maxzoom: 19,
+      maxzoom: 16,
+    },
+    "esri-dark-ref": {
+      type: "raster",
+      tiles: [
+        "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+      maxzoom: 16,
     },
     "offline-mbtiles": {
       type: "raster",
@@ -143,10 +149,16 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
       paint: { "background-color": "#080f1c" },
     },
     {
-      id: "carto-dark-layer",
+      id: "esri-dark-base-layer",
       type: "raster",
-      source: "carto-dark",
+      source: "esri-dark-base",
       paint: { "raster-opacity": 0.96 },
+    },
+    {
+      id: "esri-dark-ref-layer",
+      type: "raster",
+      source: "esri-dark-ref",
+      paint: { "raster-opacity": 0.85 },
     },
     {
       id: "offline-mbtiles-layer",
@@ -383,7 +395,8 @@ export function SituationMap() {
         map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
       }
     };
-    setVis("carto-dark-layer", basemapMode === "dark");
+    setVis("esri-dark-base-layer", basemapMode === "dark");
+    setVis("esri-dark-ref-layer", basemapMode === "dark");
     setVis("offline-mbtiles-layer", basemapMode === "offline");
     setVis("satellite-layer", basemapMode === "satellite");
     setVis("sector-grid-minor", basemapMode === "grid");

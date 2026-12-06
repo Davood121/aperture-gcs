@@ -64,12 +64,17 @@ pub fn handle_map_protocol<R: tauri::Runtime>(
 ) -> Response<Vec<u8>> {
     let uri = request.uri().to_string();
     if let Some((z, x, y)) = parse_zxy_from_uri(&uri) {
-        if let Some(png_bytes) = query_mbtile(z, x, y) {
+        if let Some(tile_bytes) = query_mbtile(z, x, y) {
+            let content_type = if tile_bytes.starts_with(b"\xff\xd8") {
+                "image/jpeg"
+            } else {
+                "image/png"
+            };
             return Response::builder()
                 .status(StatusCode::OK)
-                .header("Content-Type", "image/png")
+                .header("Content-Type", content_type)
                 .header("Access-Control-Allow-Origin", "*")
-                .body(png_bytes)
+                .body(tile_bytes)
                 .unwrap_or_else(|_| Response::new(Vec::new()));
         }
     }

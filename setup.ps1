@@ -72,8 +72,8 @@ cur.execute("CREATE TABLE metadata (name TEXT, value TEXT)")
 cur.execute("CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB)")
 cur.execute("CREATE UNIQUE INDEX tile_index ON tiles (zoom_level, tile_column, tile_row)")
 cur.executemany("INSERT INTO metadata VALUES (?, ?)", [
-    ("name", "CARTO Dark Matter Offline Sample"),
-    ("format", "png"),
+    ("name", "ESRI Dark Gray Offline Sample"),
+    ("format", "jpg"),
     ("minzoom", "0"),
     ("maxzoom", "14"),
     ("bounds", "-180,-85,180,85"),
@@ -83,7 +83,7 @@ cur.executemany("INSERT INTO metadata VALUES (?, ?)", [
 headers = {"User-Agent": "ApertureGCS-Setup/0.1"}
 count = 0
 for z, x, y in sorted(tiles):
-    url = f"https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"
+    url = f"https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"
     req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=15) as resp:
         data = resp.read()
