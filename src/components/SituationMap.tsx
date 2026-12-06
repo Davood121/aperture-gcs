@@ -46,6 +46,22 @@ function haversineMeters(
   return 6_371_000 * 2 * Math.asin(Math.sqrt(a));
 }
 
+function bearingDeg(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  const phi1 = (lat1 * Math.PI) / 180;
+  const phi2 = (lat2 * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const y = Math.sin(dLon) * Math.cos(phi2);
+  const x =
+    Math.cos(phi1) * Math.sin(phi2) -
+    Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLon);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
 function estimateBatteryAtLanding(
   lat: number,
   lon: number,
@@ -152,6 +168,7 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
         ],
       },
     },
+    "gcs-accuracy": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
     "nfz-zones": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
     "vehicle-trails": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
     "mission-path": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
@@ -218,7 +235,24 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
       type: "line",
       source: "sector-grid",
       filter: ["==", ["get", "major"], true],
-      paint: { "line-color": "#23456e", "line-width": 1.5, "line-opacity": 0.85 },
+      paint: { "line-color": "#23446c", "line-width": 1.3, "line-opacity": 0.85 },
+    },
+    {
+      id: "gcs-accuracy-fill",
+      type: "fill",
+      source: "gcs-accuracy",
+      paint: { "fill-color": "#38bdf8", "fill-opacity": 0.14 },
+    },
+    {
+      id: "gcs-accuracy-line",
+      type: "line",
+      source: "gcs-accuracy",
+      paint: {
+        "line-color": "#38bdf8",
+        "line-width": 1.5,
+        "line-opacity": 0.65,
+        "line-dasharray": [3, 2],
+      },
     },
     {
       id: "nfz-fill",
@@ -332,15 +366,21 @@ export function SituationMap() {
   const wpMarkersRef = useRef<Marker[]>([]);
   const centeredOnceRef = useRef(false);
   const centeredGcsRef = useRef(false);
+  const lastFollowMeRef = useRef<{ lat: number; lon: number } | null>(null);
 
   const [measurePoints, setMeasurePoints] = useState<[number, number][]>([]);
   const [flyFeedback, setFlyFeedback] = useState<string | null>(null);
   const [mapLoaded, setMapLoaded] = useState(false);
   const [followGcs, setFollowGcs] = useState(false);
+  const [followDroneMe, setFollowDroneMe] = useState(false);
+  const [gotoQuery, setGotoQuery] = useState("");
+  const [gotoBusy, setGotoBusy] = useState(false);
+  const [cursorCoords, setCursorCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [gcsLocation, setGcsLocation] = useState<{
     lat: number;
     lon: number;
     label: string;
+    accuracyM?: number;
   } | null>(null);
 
   const {
@@ -395,9 +435,9 @@ export function SituationMap() {
     let cancelled = false;
     let watchId: number | null = null;
 
-    const applyLoc = (lat: number, lon: number, label: string) => {
+    const applyLoc = (lat: number, lon: number, label: string, accuracyM?: number) => {
       if (cancelled || (!lat && !lon)) return;
-      setGcsLocation({ lat, lon, label });
+      setGcsLocation({ lat, lon, label, accuracyM });
     };
 
     const fetchIpFallback = () => {
@@ -405,7 +445,7 @@ export function SituationMap() {
         .then((r) => r.json())
         .then((d) => {
           if (d?.success && typeof d.latitude === "number" && typeof d.longitude === "number") {
-            applyLoc(d.latitude, d.longitude, d.city ? `GCS (${d.city})` : "GCS (LAPTOP)");
+            applyLoc(d.latitude, d.longitude, d.city ? `GCS (${d.city})` : "GCS (LAPTOP)", 500);
           }
         })
         .catch(() => {});
@@ -413,7 +453,13 @@ export function SituationMap() {
 
     if ("geolocation" in navigator) {
       watchId = navigator.geolocation.watchPosition(
-        (pos) => applyLoc(pos.coords.latitude, pos.coords.longitude, "GCS (LIVE)"),
+        (pos) =>
+          applyLoc(
+            pos.coords.latitude,
+            pos.coords.longitude,
+            "GCS (LIVE)",
+            pos.coords.accuracy
+          ),
         () => fetchIpFallback(),
         { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 }
       );
@@ -437,7 +483,12 @@ export function SituationMap() {
         (pos) => {
           const lat = pos.coords.latitude;
           const lon = pos.coords.longitude;
-          setGcsLocation({ lat, lon, label: "GCS (LIVE)" });
+          setGcsLocation({
+            lat,
+            lon,
+            label: "GCS (LIVE)",
+            accuracyM: pos.coords.accuracy,
+          });
           map?.flyTo({ center: [lon, lat], zoom: 15 });
         },
         () => {
@@ -449,6 +500,58 @@ export function SituationMap() {
       );
     } else if (gcsLocation && map) {
       map.flyTo({ center: [gcsLocation.lon, gcsLocation.lat], zoom: 14 });
+    }
+  };
+
+  const handleCenterDrone = () => {
+    const target =
+      liveVehicles.find((v) => v.id === selectedVehicleId && v.lat && v.lon) ??
+      liveVehicles.find((v) => v.lat && v.lon);
+    if (target && mapRef.current) {
+      mapRef.current.flyTo({ center: [target.lon, target.lat], zoom: 16 });
+      setFlyFeedback(`CENTERED -> APER-${String(target.id).padStart(2, "0")}`);
+    } else {
+      setFlyFeedback("No live drone GPS fix");
+    }
+  };
+
+  const handleGotoSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = gotoQuery.trim();
+    if (!q || !mapRef.current) return;
+
+    const coordMatch = q.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/);
+    if (coordMatch) {
+      const lat = Number(coordMatch[1]);
+      const lon = Number(coordMatch[2]);
+      if (lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
+        mapRef.current.flyTo({ center: [lon, lat], zoom: 15 });
+        setFlyFeedback(`GOTO -> ${lat.toFixed(5)}, ${lon.toFixed(5)}`);
+        return;
+      }
+    }
+
+    setGotoBusy(true);
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`
+      );
+      const rows = (await res.json()) as { lat: string; lon: string; display_name?: string }[];
+      if (rows.length > 0) {
+        const lat = Number(rows[0].lat);
+        const lon = Number(rows[0].lon);
+        if (Number.isFinite(lat) && Number.isFinite(lon)) {
+          mapRef.current.flyTo({ center: [lon, lat], zoom: 13 });
+          const shortName = (rows[0].display_name ?? q).split(",").slice(0, 2).join(",");
+          setFlyFeedback(`GOTO -> ${shortName}`);
+          return;
+        }
+      }
+      setFlyFeedback(`Location not found: ${q}`);
+    } catch {
+      setFlyFeedback("Coordinate/Place lookup failed");
+    } finally {
+      setGotoBusy(false);
     }
   };
 
@@ -471,6 +574,12 @@ export function SituationMap() {
     map.on("load", () => {
       map.resize();
       setMapLoaded(true);
+    });
+    map.on("mousemove", (e: MapMouseEvent) => {
+      setCursorCoords({ lat: e.lngLat.lat, lon: e.lngLat.lng });
+    });
+    map.on("mouseout", () => {
+      setCursorCoords(null);
     });
 
     mapRef.current = map;
@@ -589,7 +698,45 @@ export function SituationMap() {
       centeredGcsRef.current = true;
       map.flyTo({ center: [gcsLocation.lon, gcsLocation.lat], zoom: 13 });
     }
-  }, [gcsLocation, mapLoaded, followGcs]);
+
+    if (mapLoaded) {
+      const accSrc = map.getSource("gcs-accuracy") as GeoJSONSource | undefined;
+      if (accSrc) {
+        const radiusM = Math.min(500, Math.max(15, gcsLocation.accuracyM ?? 25));
+        accSrc.setData({
+          type: "FeatureCollection",
+          features: [
+            {
+              type: "Feature",
+              properties: {},
+              geometry: {
+                type: "Polygon",
+                coordinates: [createCircleRing(gcsLocation.lon, gcsLocation.lat, radiusM)],
+              },
+            },
+          ],
+        });
+      }
+    }
+
+    if (followDroneMe && liveVehicles.length > 0) {
+      const prev = lastFollowMeRef.current;
+      const movedM = prev
+        ? haversineMeters(prev.lat, prev.lon, gcsLocation.lat, gcsLocation.lon)
+        : Infinity;
+      if (movedM >= 2) {
+        lastFollowMeRef.current = { lat: gcsLocation.lat, lon: gcsLocation.lon };
+        void api
+          .flyToPoint(selectedVehicleId, gcsLocation.lat, gcsLocation.lon, defaultAltitudeM)
+          .then(() => {
+            setFlyFeedback(
+              `FOLLOW ME -> ${gcsLocation.lat.toFixed(5)}, ${gcsLocation.lon.toFixed(5)}`
+            );
+          })
+          .catch((err) => setFlyFeedback(String(err)));
+      }
+    }
+  }, [gcsLocation, mapLoaded, followGcs, followDroneMe, liveVehicles.length, selectedVehicleId, defaultAltitudeM]);
 
   // Update NFZ, Trails, Mission Path, Measure Path, RTL Paths, Markers
   useEffect(() => {
@@ -792,6 +939,24 @@ export function SituationMap() {
     );
   }
 
+  const activeVehicle =
+    liveVehicles.find((v) => v.id === selectedVehicleId && v.lat && v.lon) ??
+    liveVehicles.find((v) => v.lat && v.lon) ??
+    null;
+  const refPoint = activeVehicle
+    ? { lat: activeVehicle.lat, lon: activeVehicle.lon, name: "DRONE" }
+    : gcsLocation
+      ? { lat: gcsLocation.lat, lon: gcsLocation.lon, name: "GCS" }
+      : null;
+  const cursorDistM =
+    cursorCoords && refPoint
+      ? haversineMeters(refPoint.lat, refPoint.lon, cursorCoords.lat, cursorCoords.lon)
+      : null;
+  const cursorBrg =
+    cursorCoords && refPoint
+      ? bearingDeg(refPoint.lat, refPoint.lon, cursorCoords.lat, cursorCoords.lon)
+      : null;
+
   return (
     <main className="relative flex-1 min-w-0 h-full overflow-hidden bg-[#080f1c]">
       <div ref={containerRef} className="absolute inset-0 w-full h-full" />
@@ -846,6 +1011,55 @@ export function SituationMap() {
             />
             My Location
           </button>
+          <button
+            type="button"
+            onClick={handleCenterDrone}
+            disabled={!activeVehicle}
+            title={
+              activeVehicle
+                ? `Center on APER-${String(activeVehicle.id).padStart(2, "0")}`
+                : "Connect a drone with GPS fix to center"
+            }
+            className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+              activeVehicle
+                ? "text-cyan-300 hover:bg-slate-800 border border-cyan-500/30 cursor-pointer"
+                : "text-slate-600 border border-slate-800 cursor-not-allowed"
+            }`}
+          >
+            Drone
+          </button>
+          <button
+            type="button"
+            onClick={() => setFollowDroneMe((prev) => !prev)}
+            disabled={!activeVehicle}
+            title="Mission Planner Follow Me: stream live GCS GPS to drone"
+            className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+              !activeVehicle
+                ? "text-slate-600 border border-slate-800 cursor-not-allowed"
+                : followDroneMe
+                  ? "bg-emerald-500 text-slate-950 cursor-pointer"
+                  : "text-emerald-300 hover:bg-slate-800 border border-emerald-500/30 cursor-pointer"
+            }`}
+          >
+            Follow Me
+          </button>
+          <div className="h-4 w-px bg-slate-800 mx-1" />
+          <form onSubmit={handleGotoSubmit} className="flex items-center gap-1">
+            <input
+              type="text"
+              value={gotoQuery}
+              onChange={(e) => setGotoQuery(e.target.value)}
+              placeholder="Lat, Lon or Place..."
+              className="w-36 px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[11px] font-mono text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+            />
+            <button
+              type="submit"
+              disabled={gotoBusy}
+              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-mono text-cyan-300 border border-slate-700 cursor-pointer"
+            >
+              {gotoBusy ? "..." : "GO"}
+            </button>
+          </form>
         </div>
 
         {/* Basemap Switcher */}
@@ -867,12 +1081,37 @@ export function SituationMap() {
         </div>
       </div>
 
-      {/* Measure / Fly-Here / Live GCS Location Feedback */}
-      {(measurePoints.length > 0 || flyFeedback || (followGcs && gcsLocation)) && (
-        <div className="pointer-events-auto absolute bottom-4 left-1/2 -translate-x-1/2 z-20 rounded-xl bg-slate-950/90 border border-slate-700 px-3.5 py-2 flex items-center gap-3 text-xs font-mono shadow-xl">
-          {followGcs && gcsLocation && (
+      {/* Mission Planner GPS Telemetry HUD / Measure / Fly-Here Feedback */}
+      {(cursorCoords || gcsLocation || measurePoints.length > 0 || flyFeedback) && (
+        <div className="pointer-events-auto absolute bottom-4 left-1/2 -translate-x-1/2 z-20 rounded-xl bg-slate-950/90 backdrop-blur-md border border-cyan-500/30 px-3.5 py-1.5 flex items-center gap-3 text-[11px] font-mono shadow-[0_0_12px_rgba(0,255,255,0.18)] whitespace-nowrap">
+          {cursorCoords && (
+            <span className="text-slate-200">
+              CURSOR:{" "}
+              <span className="text-cyan-300">
+                {cursorCoords.lat.toFixed(5)}, {cursorCoords.lon.toFixed(5)}
+              </span>
+            </span>
+          )}
+          {cursorDistM !== null && cursorBrg !== null && refPoint && (
+            <span className="text-slate-300">
+              {refPoint.name}→CURSOR:{" "}
+              <span className="text-amber-300">
+                {cursorDistM >= 1000
+                  ? `${(cursorDistM / 1000).toFixed(2)}km`
+                  : `${cursorDistM.toFixed(0)}m`}
+              </span>{" "}
+              <span className="text-cyan-300">{cursorBrg.toFixed(0).padStart(3, "0")}°</span>
+            </span>
+          )}
+          {gcsLocation && (
             <span className="text-sky-300">
               {gcsLocation.label}: {gcsLocation.lat.toFixed(5)}, {gcsLocation.lon.toFixed(5)}
+              {typeof gcsLocation.accuracyM === "number" && (
+                <span className="text-slate-400">
+                  {" "}
+                  (±{Math.round(gcsLocation.accuracyM)}m)
+                </span>
+              )}
             </span>
           )}
           {measurePoints.length > 0 && (
