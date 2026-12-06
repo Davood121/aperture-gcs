@@ -139,6 +139,7 @@ interface GcsState {
   dismissCriticalAlert: (id: string) => void;
   dismissWarningToast: (id: string) => void;
   applyTelemetrySnapshot: (snapshot: TelemetrySnapshot) => void;
+  tickDemoMode: (tSec: number) => void;
 }
 
 export const useGcsStore = create<GcsState>((set, get) => ({
@@ -556,6 +557,82 @@ export const useGcsStore = create<GcsState>((set, get) => ({
           !snapshot.vehicles.some((v) => v.id === state.selectedVehicleId)
             ? snapshot.vehicles[0].id
             : state.selectedVehicleId,
+      };
+    }),
+
+  tickDemoMode: (tSec) =>
+    set((state) => {
+      if (state.connected || state.liveVehicles.length > 0) return state;
+
+      const baseLat = 37.6218;
+      const baseLon = -122.3785;
+      const omega = 0.22;
+      const angle = tSec * omega;
+      const radius = 0.0018;
+      const lat = baseLat + Math.sin(angle) * radius;
+      const lon = baseLon + Math.cos(angle) * radius * 1.25;
+      const yaw = (((-angle * 180) / Math.PI) % 360 + 360) % 360;
+      const roll = Math.sin(tSec * 0.9) * 14.5;
+      const pitch = Math.cos(tSec * 0.7) * 4.2;
+      const altRel = 42.0 + Math.sin(tSec * 0.6) * 3.5;
+      const groundspeed = 11.4 + Math.cos(tSec * 0.8) * 1.4;
+      const vibe = 0.12 + Math.abs(Math.sin(tSec * 2.1)) * 0.06;
+      const pwmBase = 1520;
+      const motorOutputs: [number, number, number, number, number, number, number, number] = [
+        Math.round(pwmBase + Math.sin(tSec * 3.1) * 45),
+        Math.round(pwmBase + Math.cos(tSec * 2.7) * 45),
+        Math.round(pwmBase - Math.sin(tSec * 3.1) * 40),
+        Math.round(pwmBase - Math.cos(tSec * 2.7) * 40),
+        0,
+        0,
+        0,
+        0,
+      ];
+
+      const demoTelemetry: VehicleTelemetry = {
+        ...state.mockVehicles[0].telemetry,
+        lat,
+        lon,
+        home_lat: baseLat,
+        home_lon: baseLon,
+        alt_msl: altRel + 12,
+        alt_relative: altRel,
+        roll,
+        pitch,
+        yaw,
+        groundspeed,
+        battery_voltage: 15.6,
+        battery_remaining: 87,
+        satellites: 14,
+        fix_type: 3,
+        flight_mode: "AUTO (DEMO)",
+        armed: true,
+        motor_outputs: motorOutputs,
+        ekf_healthy: true,
+        vibe_x: vibe,
+        vibe_y: vibe * 0.8,
+        vibe_z: vibe * 0.6,
+      };
+
+      const prevTrail = state.vehicleTrails[1] ?? [];
+      const lastPt = prevTrail[prevTrail.length - 1];
+      const nextTrail =
+        !lastPt || Math.abs(lastPt[0] - lon) > 1e-6 || Math.abs(lastPt[1] - lat) > 1e-6
+          ? [...prevTrail.slice(-119), [lon, lat] as [number, number]]
+          : prevTrail;
+
+      const prevHist = state.telemetryHistory[1] ?? [];
+      const nextHist = [
+        ...prevHist.slice(-59),
+        { alt: altRel, bat: 15.6, vibe },
+      ];
+
+      return {
+        mockVehicles: state.mockVehicles.map((mv, idx) =>
+          idx === 0 ? { ...mv, telemetry: demoTelemetry } : mv
+        ),
+        vehicleTrails: { ...state.vehicleTrails, 1: nextTrail },
+        telemetryHistory: { ...state.telemetryHistory, 1: nextHist },
       };
     }),
 }));

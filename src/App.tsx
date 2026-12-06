@@ -19,9 +19,14 @@ function App() {
   const applyTelemetrySnapshot = useGcsStore((s) => s.applyTelemetrySnapshot);
   const pushRaisedAlert = useGcsStore((s) => s.pushRaisedAlert);
   const setMissionUploadProgress = useGcsStore((s) => s.setMissionUploadProgress);
+  const tickDemoMode = useGcsStore((s) => s.tickDemoMode);
 
   useEffect(() => {
     void initFromBackend();
+
+    const demoTimer = window.setInterval(() => {
+      tickDemoMode(performance.now() / 1000);
+    }, 200);
 
     let unlistenTelemetry: (() => void) | undefined;
     let unlistenAlerts: (() => void) | undefined;
@@ -52,11 +57,12 @@ function App() {
       });
 
     return () => {
+      window.clearInterval(demoTimer);
       if (unlistenTelemetry) unlistenTelemetry();
       if (unlistenAlerts) unlistenAlerts();
       if (unlistenMissionProgress) unlistenMissionProgress();
     };
-  }, [initFromBackend, applyTelemetrySnapshot, pushRaisedAlert, setMissionUploadProgress]);
+  }, [initFromBackend, applyTelemetrySnapshot, pushRaisedAlert, setMissionUploadProgress, tickDemoMode]);
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#070b12] text-slate-100 overflow-hidden">
