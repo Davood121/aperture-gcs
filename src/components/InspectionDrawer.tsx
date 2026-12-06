@@ -20,33 +20,59 @@ export function PfdHud({
   const pitchOffset = pitch * 2;
 
   return (
-    <div className="rounded-xl bg-slate-900/75 border border-slate-800/90 p-3">
+    <div className="rounded-xl bg-slate-900/80 backdrop-blur-md border border-cyan-500/30 p-3 shadow-[0_0_10px_rgba(0,255,255,0.2)]">
       <div className="flex items-center justify-between mb-2">
-        <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
+        <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cyan-300">
           Primary Flight Display
         </span>
-        <span className="text-[10px] font-mono text-cyan-300">
+        <span className="text-[10px] font-mono text-cyan-200">
           HDG {Math.round(yaw)}° · R {roll.toFixed(1)}° · P {pitch.toFixed(1)}°
         </span>
       </div>
 
       <svg
         viewBox="0 0 240 140"
-        className="w-full h-36 rounded-lg border border-slate-800 bg-slate-950 overflow-hidden"
+        className="w-full h-36 rounded-lg border border-cyan-500/30 bg-slate-950 overflow-hidden shadow-inner"
       >
         <defs>
           <clipPath id="pfd-clip">
             <rect x="0" y="0" width="240" height="140" rx="6" />
           </clipPath>
+          <linearGradient id="pfd-sky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#021024" />
+            <stop offset="65%" stopColor="#072b54" />
+            <stop offset="100%" stopColor="#0e4a82" />
+          </linearGradient>
+          <linearGradient id="pfd-ground" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#351d0e" />
+            <stop offset="55%" stopColor="#1b0f08" />
+            <stop offset="100%" stopColor="#070504" />
+          </linearGradient>
+          <filter id="horizon-glow" x="-20%" y="-50%" width="140%" height="200%">
+            <feGaussianBlur stdDeviation="2.2" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
         </defs>
 
         <g clipPath="url(#pfd-clip)">
           <g
             transform={`translate(120, 70) rotate(${-roll}) translate(0, ${pitchOffset})`}
           >
-            <rect x="-200" y="-200" width="400" height="200" fill="#0c2d48" />
-            <rect x="-200" y="0" width="400" height="200" fill="#2b1e16" />
-            <line x1="-200" y1="0" x2="200" y2="0" stroke="#e2e8f0" strokeWidth="1.5" />
+            <rect x="-220" y="-220" width="440" height="220" fill="url(#pfd-sky)" />
+            <rect x="-220" y="0" width="440" height="220" fill="url(#pfd-ground)" />
+            <line
+              x1="-220"
+              y1="0"
+              x2="220"
+              y2="0"
+              stroke="#38bdf8"
+              strokeWidth="2.2"
+              filter="url(#horizon-glow)"
+            />
+            <line x1="-220" y1="0" x2="220" y2="0" stroke="#e0f2fe" strokeWidth="1" />
             <line x1="-28" y1="-20" x2="28" y2="-20" stroke="#94a3b8" strokeWidth="1" />
             <line x1="-18" y1="-10" x2="18" y2="-10" stroke="#94a3b8" strokeWidth="1" />
             <line x1="-18" y1="10" x2="18" y2="10" stroke="#94a3b8" strokeWidth="1" />
@@ -133,7 +159,7 @@ function Sparkline({
           .join(" ");
 
   return (
-    <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-2">
+    <div className="rounded-lg bg-slate-900/80 backdrop-blur-md border border-cyan-500/25 p-2 shadow-[0_0_10px_rgba(0,255,255,0.12)]">
       <div className="flex items-center justify-between text-[10px]">
         <span className="text-slate-400 uppercase">{label}</span>
         <span className="font-mono font-semibold" style={{ color }}>
@@ -160,11 +186,11 @@ export function EscBars({
   motorOutputs: [number, number, number, number, number, number, number, number];
 }) {
   return (
-    <div className="rounded-xl bg-slate-900/75 border border-slate-800/90 p-3">
-      <div className="flex items-center justify-between mb-2.5">
-        <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
-          ESC / Motor Outputs
-        </span>
+      <div className="rounded-xl bg-slate-900/80 backdrop-blur-md border border-cyan-500/30 p-3 shadow-[0_0_10px_rgba(0,255,255,0.2)]">
+        <div className="flex items-center justify-between mb-2.5">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cyan-300">
+            ESC / Motor Outputs
+          </span>
         <span className="text-[10px] font-mono text-slate-500">PWM µs</span>
       </div>
 
@@ -488,7 +514,7 @@ export function InspectionDrawer() {
 
       <EscBars motorOutputs={telemetry.motor_outputs} />
 
-      <div className="rounded-xl bg-slate-900/75 border border-slate-800/90 p-3 space-y-2">
+      <div className="rounded-xl bg-slate-900/80 backdrop-blur-md border border-cyan-500/30 p-3 space-y-2 shadow-[0_0_10px_rgba(0,255,255,0.2)]">
         <div className="flex items-center justify-between">
           <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
             Config Baseline
