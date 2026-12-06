@@ -52,6 +52,13 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
   version: 8,
   name: "Aperture Tactical Dark",
   sources: {
+    "offline-mbtiles": {
+      type: "raster",
+      tiles: ["map://localhost/{z}/{x}/{y}.png"],
+      tileSize: 256,
+      minzoom: 0,
+      maxzoom: 15,
+    },
     "sector-grid": {
       type: "geojson",
       data: {
@@ -116,6 +123,14 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
       type: "background",
       paint: {
         "background-color": "#080f1c",
+      },
+    },
+    {
+      id: "offline-mbtiles-layer",
+      type: "raster",
+      source: "offline-mbtiles",
+      paint: {
+        "raster-opacity": 0.85,
       },
     },
     {
