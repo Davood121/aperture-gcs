@@ -29,7 +29,7 @@ pub fn start_telemetry_aggregator(
     mut rx: mpsc::Receiver<MavMessage>,
     latest_snapshot: LatestSnapshot,
 ) {
-    tokio::spawn(async move {
+    tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_micros(33_333)); // 30 Hz
         let mut prev_battery: HashMap<u8, f32> = HashMap::new();
         let mut battery_trend: HashMap<u8, f32> = HashMap::new();

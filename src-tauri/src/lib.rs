@@ -228,6 +228,11 @@ async fn get_remote_id_status(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    std::panic::set_hook(Box::new(|info| {
+        let msg = format!("PANIC: {info}\n");
+        let _ = std::fs::write(std::env::temp_dir().join("aperture-gcs-panic.log"), &msg);
+        eprintln!("{msg}");
+    }));
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_serialplugin::init())

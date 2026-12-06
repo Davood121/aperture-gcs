@@ -38,9 +38,9 @@ pub fn start_ai_engine(
     app: AppHandle,
     mut frame_rx: watch::Receiver<Option<Arc<RawVideoFrame>>>,
 ) {
-    tokio::spawn(async move {
+    tauri::async_runtime::spawn(async move {
         let model_path = resolve_model_path();
-        let session_res = tokio::task::spawn_blocking(move || -> Result<Session, String> {
+        let session_res = tauri::async_runtime::spawn_blocking(move || -> Result<Session, String> {
             let env = ort::init()
                 .with_name("aperture-gcs")
                 .build()
@@ -77,7 +77,7 @@ pub fn start_ai_engine(
             }
 
             let input_data = preprocess_rgba_to_nchw(&frame.rgba, frame.width, frame.height);
-            let run_res = tokio::task::spawn_blocking(move || {
+            let run_res = tauri::async_runtime::spawn_blocking(move || {
                 let detections = run_yolov8_inference(&mut session, input_data);
                 (session, detections)
             })
