@@ -1,9 +1,11 @@
+mod ai_engine;
 mod command_resolver;
 mod database;
 mod mavlink_engine;
 mod models;
 mod telemetry_aggregator;
 mod tlog_recorder;
+mod video_engine;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -20,6 +22,8 @@ use crate::telemetry_aggregator::{
     LatestSnapshot, create_snapshot_store, start_telemetry_aggregator,
 };
 use crate::tlog_recorder::{TlogRecorder, spawn_tlog_replay};
+use crate::video_engine::{RawVideoFrame, VideoEngineState};
+use tokio::sync::watch;
 
 pub struct MavlinkRuntime {
     pub vehicles: VehicleStateMap,
@@ -168,6 +172,21 @@ async fn replay_tlog(
     )
 }
 
+#[tauri::command]
+async fn start_video_stream(
+    app: tauri::AppHandle,
+    video: State<'_, VideoEngineState>,
+    port: u16,
+) -> Result<(), String> {
+    video.start(app, port).await
+}
+
+#[tauri::command]
+async fn stop_video_stream(video: State<'_, VideoEngineState>) -> Result<(), String> {
+    video.stop().await;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -201,6 +220,10 @@ pub fn run() {
                 active_handles: Mutex::new(HashMap::new()),
             });
 
+            let (frame_tx, frame_rx) = watch::channel::<Option<Arc<RawVideoFrame>>>(None);
+            ai_engine::start_ai_engine(app.handle().clone(), frame_rx);
+            app.manage(VideoEngineState::new(frame_tx));
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -219,6 +242,8 @@ pub fn run() {
             replay_tlog,
             command_resolver::execute_intent,
             command_resolver::force_execute_intent,
+            start_video_stream,
+            stop_video_stream,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
