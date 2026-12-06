@@ -659,4 +659,69 @@ mod sitl_tests {
             h.stop();
         }
     }
+
+    #[tokio::test]
+    #[ignore]
+    async fn phase3_video_and_ai_e2e() {
+        use gstreamer as gst;
+        use gstreamer::prelude::*;
+        use gstreamer_app as gst_app;
+        use gstreamer_video as gst_video;
+        use ort::session::Session;
+
+        gst::init().expect("gst::init failed");
+        let pipeline_str = "udpsrc port=5600 ! application/x-rtp,media=video,clock-rate=90000,encoding-name=H264,payload=96 ! rtpjitterbuffer latency=100 ! rtph264depay ! h264parse ! avdec_h264 ! videoconvert ! video/x-raw,format=RGBA ! appsink name=sink sync=false drop=true max-buffers=2";
+        let pipeline = gst::parse::launch(pipeline_str)
+            .expect("pipeline launch failed")
+            .dynamic_cast::<gst::Pipeline>()
+            .unwrap();
+        let appsink = pipeline
+            .by_name("sink")
+            .unwrap()
+            .dynamic_cast::<gst_app::AppSink>()
+            .unwrap();
+        pipeline.set_state(gst::State::Playing).unwrap();
+
+        let t0 = std::time::Instant::now();
+        let mut decoded_frame: Option<(u32, u32, Vec<u8>)> = None;
+        for _ in 0..100 {
+            if let Some(sample) = appsink.try_pull_sample(gst::ClockTime::from_mseconds(100)) {
+                let caps = sample.caps().unwrap();
+                let info = gst_video::VideoInfo::from_caps(caps).unwrap();
+                let buf = sample.buffer().unwrap();
+                let map = buf.map_readable().unwrap();
+                decoded_frame = Some((info.width(), info.height(), map.as_slice().to_vec()));
+                break;
+            }
+        }
+        let _ = pipeline.set_state(gst::State::Null);
+
+        let (w, h, rgba) = decoded_frame.expect("[CRITERION B] FAIL: no RTP frame received on port 5600");
+        println!(
+            "[CRITERION B] PASS: GStreamer decoded {}x{} RGBA frame ({} bytes) in {:.0}ms",
+            w,
+            h,
+            rgba.len(),
+            t0.elapsed().as_millis()
+        );
+
+        let model_path = crate::ai_engine::resolve_model_path();
+        let env = ort::init().with_name("aperture-gcs-test").build().unwrap();
+        let mut session = Session::builder(&env)
+            .unwrap()
+            .with_intra_threads(2)
+            .unwrap()
+            .commit_from_file(&model_path)
+            .unwrap();
+
+        let t_inf = std::time::Instant::now();
+        let input = crate::ai_engine::preprocess_rgba_to_nchw(&rgba, w, h);
+        let dets = crate::ai_engine::run_yolov8_inference(&mut session, input).unwrap();
+        println!(
+            "[CRITERION C/D] PASS: YOLOv8n inference in {:.1}ms, detections={:?}",
+            t_inf.elapsed().as_secs_f32() * 1000.0,
+            dets
+        );
+        assert!(!dets.is_empty(), "[CRITERION C] FAIL: expected PERSON detections");
+    }
 }

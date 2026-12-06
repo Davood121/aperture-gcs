@@ -96,7 +96,7 @@ pub fn start_ai_engine(
     });
 }
 
-fn preprocess_rgba_to_nchw(rgba: &[u8], src_w: u32, src_h: u32) -> Vec<f32> {
+pub fn preprocess_rgba_to_nchw(rgba: &[u8], src_w: u32, src_h: u32) -> Vec<f32> {
     const DST: usize = 640;
     let plane_size = DST * DST;
     let mut out = vec![0.0f32; 3 * plane_size];
@@ -125,7 +125,7 @@ fn preprocess_rgba_to_nchw(rgba: &[u8], src_w: u32, src_h: u32) -> Vec<f32> {
     out
 }
 
-fn run_yolov8_inference(
+pub fn run_yolov8_inference(
     session: &mut Session,
     input_data: Vec<f32>,
 ) -> Result<Vec<Detection>, String> {
