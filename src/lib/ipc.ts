@@ -157,6 +157,25 @@ export interface RemoteIdStatus {
   active_transmitters: number;
 }
 
+export interface NfzZone {
+  name: string;
+  lat: number;
+  lon: number;
+  radius_m: number;
+}
+
+export interface TlogFileEntry {
+  name: string;
+  path: string;
+  size_bytes: number;
+}
+
+export interface StatusLogEntry {
+  timestamp: string;
+  severity: string;
+  text: string;
+}
+
 export const api = {
   getVehicles: (): Promise<Vehicle[]> => invoke<Vehicle[]>("get_vehicles"),
   saveMission: (mission: MissionCard): Promise<void> =>
@@ -209,6 +228,51 @@ export const api = {
   generateCurrentManifest: (systemId?: number): Promise<ConfigManifest> =>
     invoke<ConfigManifest>("generate_current_manifest", {
       systemId: systemId ?? null,
+    }),
+  deleteMission: (id: string): Promise<void> =>
+    invoke<void>("delete_mission", { id }),
+  getNfzZones: (): Promise<NfzZone[]> => invoke<NfzZone[]>("get_nfz_zones"),
+  listTlogFiles: (): Promise<TlogFileEntry[]> =>
+    invoke<TlogFileEntry[]>("list_tlog_files"),
+  getVehicleParameters: (systemId: number): Promise<[string, number][]> =>
+    invoke<[string, number][]>("get_vehicle_parameters", { systemId }),
+  requestVehicleParameters: (systemId: number): Promise<void> =>
+    invoke<void>("request_vehicle_parameters", { systemId }),
+  setVehicleParameter: (
+    systemId: number,
+    paramId: string,
+    paramValue: number
+  ): Promise<void> =>
+    invoke<void>("set_vehicle_parameter", { systemId, paramId, paramValue }),
+  getStatusLogs: (systemId: number): Promise<StatusLogEntry[]> =>
+    invoke<StatusLogEntry[]>("get_status_logs", { systemId }),
+  getRcChannels: (systemId: number): Promise<number[]> =>
+    invoke<number[]>("get_rc_channels", { systemId }),
+  uploadMissionToVehicle: (
+    systemId: number,
+    waypoints: Waypoint[]
+  ): Promise<void> =>
+    invoke<void>("upload_mission_to_vehicle", { systemId, waypoints }),
+  flyToPoint: (
+    systemId: number,
+    lat: number,
+    lon: number,
+    altRel: number
+  ): Promise<void> =>
+    invoke<void>("fly_to_point", { systemId, lat, lon, altRel }),
+  calibrateVehicle: (systemId: number, sensor: string): Promise<void> =>
+    invoke<void>("calibrate_vehicle", { systemId, sensor }),
+  runMotorTest: (
+    systemId: number,
+    motorIndex: number,
+    throttlePct: number,
+    durationSec: number
+  ): Promise<void> =>
+    invoke<void>("run_motor_test", {
+      systemId,
+      motorIndex,
+      throttlePct,
+      durationSec,
     }),
 };
 

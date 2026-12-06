@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../lib/ipc";
-import { useGcsStore } from "../store/gcsStore";
+import { useGcsStore, type TelemetryHistoryPoint } from "../store/gcsStore";
 import { VideoViewport } from "./VideoViewport";
 
 export function PfdHud({
@@ -107,6 +107,53 @@ export function PfdHud({
   );
 }
 
+function Sparkline({
+  label,
+  values,
+  unit,
+  color,
+}: {
+  label: string;
+  values: number[];
+  unit: string;
+  color: string;
+}) {
+  const latest = values[values.length - 1] ?? 0;
+  const min = Math.min(...values, 0);
+  const max = Math.max(...values, min + 1);
+  const pts =
+    values.length < 2
+      ? "0,18 100,18"
+      : values
+          .map((v, i) => {
+            const x = (i / (values.length - 1)) * 100;
+            const y = 22 - ((v - min) / (max - min)) * 18;
+            return `${x.toFixed(1)},${y.toFixed(1)}`;
+          })
+          .join(" ");
+
+  return (
+    <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-2">
+      <div className="flex items-center justify-between text-[10px]">
+        <span className="text-slate-400 uppercase">{label}</span>
+        <span className="font-mono font-semibold" style={{ color }}>
+          {latest.toFixed(1)}
+          {unit}
+        </span>
+      </div>
+      <svg viewBox="0 0 100 24" className="w-full h-6 mt-1 overflow-visible">
+        <polyline
+          fill="none"
+          stroke={color}
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+          points={pts}
+        />
+      </svg>
+    </div>
+  );
+}
+
 export function EscBars({
   motorOutputs,
 }: {
@@ -121,7 +168,7 @@ export function EscBars({
         <span className="text-[10px] font-mono text-slate-500">PWM µs</span>
       </div>
 
-      <div className="space-y-2">
+      <div className="space-y-1.5">
         {motorOutputs.map((pwm, idx) => {
           const pct =
             pwm <= 1000
@@ -177,6 +224,7 @@ export function InspectionDrawer() {
     selectedVehicleId,
     drawerOpen,
     configManifest,
+    telemetryHistory,
     setDrawerOpen,
     generateConfigBaseline,
     armWithFeasibilityCheck,
@@ -187,6 +235,7 @@ export function InspectionDrawer() {
       selectedVehicleId: s.selectedVehicleId,
       drawerOpen: s.drawerOpen,
       configManifest: s.configManifest,
+      telemetryHistory: s.telemetryHistory,
       setDrawerOpen: s.setDrawerOpen,
       generateConfigBaseline: s.generateConfigBaseline,
       armWithFeasibilityCheck: s.armWithFeasibilityCheck,
@@ -204,6 +253,8 @@ export function InspectionDrawer() {
   if (!drawerOpen || !telemetry) return null;
 
   const sysId = telemetry.id;
+  const history: TelemetryHistoryPoint[] = telemetryHistory[sysId] ?? [];
+
   const runCmd = async (fn: () => Promise<void>) => {
     setCmdError(null);
     try {
@@ -214,7 +265,7 @@ export function InspectionDrawer() {
   };
 
   return (
-    <aside className="w-84 shrink-0 border-l border-cyan-500/20 bg-slate-950/75 backdrop-blur-xl p-4 flex flex-col gap-3.5 z-20 overflow-y-auto">
+    <aside className="w-90 shrink-0 border-l border-cyan-500/20 bg-slate-950/75 backdrop-blur-xl p-4 flex flex-col gap-3 z-20 overflow-y-auto">
       <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
         <div>
           <div className="flex items-center gap-2">
@@ -232,7 +283,8 @@ export function InspectionDrawer() {
               {plainModeLabel(telemetry.flight_mode)}
             </div>
             <div className="text-[10px] font-mono text-slate-500">
-              {telemetry.flight_mode} · ALT {telemetry.alt_relative.toFixed(1)}m · {telemetry.groundspeed.toFixed(1)} m/s
+              {telemetry.flight_mode} · ALT {telemetry.alt_relative.toFixed(1)}m ·{" "}
+              {telemetry.groundspeed.toFixed(1)} m/s
             </div>
           </div>
         </div>
@@ -245,41 +297,38 @@ export function InspectionDrawer() {
         </button>
       </div>
 
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() =>
-            void runCmd(async () => {
-              if (cameraFeedOn) {
-                await api.stopVideoStream();
-                setCameraFeedOn(false);
-              } else {
-                await api.startVideoStream(5600);
-                setCameraFeedOn(true);
-              }
-            })
-          }
-          className={`w-full py-1.5 px-3 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-            cameraFeedOn
-              ? "bg-emerald-500/20 text-emerald-200 border-emerald-500/45"
-              : "bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700"
-          }`}
-        >
-          Camera Feed: {cameraFeedOn ? "ON (UDP 5600)" : "OFF"}
-        </button>
-      </div>
+      {/* Split PFD + Camera Feed Toggle */}
+      <button
+        type="button"
+        onClick={() =>
+          void runCmd(async () => {
+            if (cameraFeedOn) {
+              await api.stopVideoStream();
+              setCameraFeedOn(false);
+            } else {
+              await api.startVideoStream(5600);
+              setCameraFeedOn(true);
+            }
+          })
+        }
+        className={`w-full py-1.5 px-3 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+          cameraFeedOn
+            ? "bg-emerald-500/20 text-emerald-200 border-emerald-500/45"
+            : "bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700"
+        }`}
+      >
+        Camera Feed (Split View): {cameraFeedOn ? "ON (UDP 5600)" : "OFF"}
+      </button>
 
-      {cameraFeedOn ? (
-        <VideoViewport active={cameraFeedOn} />
-      ) : (
-        <PfdHud
-          roll={telemetry.roll}
-          pitch={telemetry.pitch}
-          yaw={telemetry.yaw}
-          altRel={telemetry.alt_relative}
-          groundspeed={telemetry.groundspeed}
-        />
-      )}
+      {cameraFeedOn && <VideoViewport active={cameraFeedOn} />}
+
+      <PfdHud
+        roll={telemetry.roll}
+        pitch={telemetry.pitch}
+        yaw={telemetry.yaw}
+        altRel={telemetry.alt_relative}
+        groundspeed={telemetry.groundspeed}
+      />
 
       {/* Quick Flight Command Bar */}
       <div className="grid grid-cols-5 gap-1.5">
@@ -326,20 +375,26 @@ export function InspectionDrawer() {
         </div>
       )}
 
-      {/* Quick Telemetry Grid */}
-      <div className="grid grid-cols-2 gap-2">
-        <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-2.5">
-          <div className="text-[10px] uppercase text-slate-400">Battery</div>
-          <div className="text-sm font-mono font-semibold text-amber-300 mt-0.5">
-            {telemetry.battery_voltage.toFixed(1)}V · {Math.round(telemetry.battery_remaining)}%
-          </div>
-        </div>
-        <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-2.5">
-          <div className="text-[10px] uppercase text-slate-400">EKF / GPS</div>
-          <div className="text-sm font-mono font-semibold text-emerald-300 mt-0.5">
-            {telemetry.ekf_healthy ? "NOMINAL" : "DEGRADED"} · {telemetry.satellites} SAT
-          </div>
-        </div>
+      {/* Live Telemetry Sparklines */}
+      <div className="grid grid-cols-3 gap-1.5">
+        <Sparkline
+          label="ALT"
+          values={history.map((h) => h.alt)}
+          unit="m"
+          color="#22d3ee"
+        />
+        <Sparkline
+          label="BAT"
+          values={history.map((h) => h.bat)}
+          unit="V"
+          color="#fbbf24"
+        />
+        <Sparkline
+          label="VIBE"
+          values={history.map((h) => h.vibe)}
+          unit=""
+          color="#34d399"
+        />
       </div>
 
       <EscBars motorOutputs={telemetry.motor_outputs} />
@@ -355,7 +410,11 @@ export function InspectionDrawer() {
         </div>
         <button
           type="button"
-          onClick={() => void runCmd(async () => { await generateConfigBaseline(sysId); })}
+          onClick={() =>
+            void runCmd(async () => {
+              await generateConfigBaseline(sysId);
+            })
+          }
           className="w-full py-1.5 px-3 rounded-lg text-xs font-semibold bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/35 cursor-pointer"
         >
           Generate Config Baseline

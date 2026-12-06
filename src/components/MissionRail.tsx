@@ -42,30 +42,39 @@ function CompletionRing({ percent }: { percent: number }) {
 function MissionCardComponent({
   mission,
   selected,
+  activeForEdit,
   onToggle,
+  onUpload,
+  onClearWps,
+  onDelete,
 }: {
   mission: MissionCard;
   selected: boolean;
+  activeForEdit: boolean;
   onToggle: () => void;
+  onUpload: () => void;
+  onClearWps: () => void;
+  onDelete: () => void;
 }) {
   const taskLabel =
     typeof mission.task === "string" ? mission.task : mission.task.Custom;
 
   return (
-    <button
-      type="button"
+    <div
       onClick={onToggle}
       className={`w-full text-left rounded-xl p-3 transition-colors border cursor-pointer ${
         selected
           ? "bg-cyan-950/45 border-cyan-400/70 shadow-[0_0_16px_rgba(34,211,238,0.18)]"
-          : "bg-slate-900/80 border-slate-800/90 hover:border-cyan-500/40"
+          : activeForEdit
+            ? "bg-slate-900/95 border-amber-500/45"
+            : "bg-slate-900/80 border-slate-800/90 hover:border-cyan-500/40"
       }`}
     >
       <div className="flex items-start justify-between gap-2.5">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span
-              className={`w-3.5 h-3.5 rounded border flex items-center justify-center text-[9px] font-bold ${
+              className={`w-3.5 h-3.5 rounded border flex items-center justify-center text-[9px] font-bold shrink-0 ${
                 selected
                   ? "bg-cyan-400 border-cyan-300 text-slate-950"
                   : "border-slate-600 bg-slate-950"
@@ -84,16 +93,43 @@ function MissionCardComponent({
             <span className="text-[10px] font-mono text-slate-400">
               SYSID {mission.assigned_vehicles.join(", ")}
             </span>
+            <span className="text-[10px] font-mono text-amber-300">
+              {mission.waypoints.length} WPs
+            </span>
           </div>
         </div>
         <CompletionRing percent={mission.completion_percent} />
       </div>
 
-      <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400 font-mono">
-        <span>BAT ≥ {mission.constraints.min_battery_reserve}%</span>
-        <span>{mission.constraints.airspace_authorization}</span>
+      <div
+        className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between gap-1.5"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          onClick={onUpload}
+          disabled={mission.waypoints.length === 0}
+          className="px-2 py-1 rounded text-[10px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 disabled:opacity-40 cursor-pointer"
+        >
+          Upload
+        </button>
+        <button
+          type="button"
+          onClick={onClearWps}
+          disabled={mission.waypoints.length === 0}
+          className="px-2 py-1 rounded text-[10px] font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 disabled:opacity-40 cursor-pointer"
+        >
+          Clear WPs
+        </button>
+        <button
+          type="button"
+          onClick={onDelete}
+          className="px-2 py-1 rounded text-[10px] font-medium bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/25 cursor-pointer"
+        >
+          Del
+        </button>
       </div>
-    </button>
+    </div>
   );
 }
 
@@ -101,18 +137,26 @@ export function MissionRail() {
   const {
     missions,
     selectedCardIds,
+    activeMissionId,
     toggleCardSelection,
     clearCardSelection,
     createMission,
+    deleteMission,
+    clearMissionWaypoints,
+    uploadMissionToVehicle,
     executeMissionIntent,
     setRtlPreviewActive,
   } = useGcsStore(
     useShallow((s) => ({
       missions: s.missions,
       selectedCardIds: s.selectedCardIds,
+      activeMissionId: s.activeMissionId,
       toggleCardSelection: s.toggleCardSelection,
       clearCardSelection: s.clearCardSelection,
       createMission: s.createMission,
+      deleteMission: s.deleteMission,
+      clearMissionWaypoints: s.clearMissionWaypoints,
+      uploadMissionToVehicle: s.uploadMissionToVehicle,
       executeMissionIntent: s.executeMissionIntent,
       setRtlPreviewActive: s.setRtlPreviewActive,
     }))
@@ -121,7 +165,7 @@ export function MissionRail() {
   const [showCreator, setShowCreator] = useState(false);
   const [newName, setNewName] = useState("");
   const [newSysId, setNewSysId] = useState("1");
-  const [error, setError] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   const handleCreate = async () => {
     const vid = Math.max(1, Number.parseInt(newSysId, 10) || 1);
@@ -135,11 +179,11 @@ export function MissionRail() {
   const runGroupIntent = async (
     intent: "Hold" | "Resume" | "ReturnToLaunch"
   ) => {
-    setError(null);
+    setStatusMsg(null);
     try {
       await executeMissionIntent(intent);
     } catch (e) {
-      setError(String(e));
+      setStatusMsg(String(e));
     }
   };
 
@@ -169,10 +213,10 @@ export function MissionRail() {
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3 space-y-2.5 pb-24">
+      <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
         {missions.length === 0 && (
           <div className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
-            No missions persisted yet. Create a Mission Card and assign a SYSID.
+            Create a Mission Card or use <span className="text-cyan-300">+ Waypoint</span> on the map.
           </div>
         )}
         {missions.map((mission) => (
@@ -180,18 +224,31 @@ export function MissionRail() {
             key={mission.id}
             mission={mission}
             selected={selectedCardIds.includes(mission.id)}
+            activeForEdit={activeMissionId === mission.id}
             onToggle={() => toggleCardSelection(mission.id)}
+            onUpload={() => {
+              const targetSys = mission.assigned_vehicles[0] ?? 1;
+              setStatusMsg(null);
+              void uploadMissionToVehicle(targetSys, mission.id)
+                .then(() =>
+                  setStatusMsg(
+                    `Uploaded ${mission.waypoints.length} WPs to SYSID ${targetSys}`
+                  )
+                )
+                .catch((e) => setStatusMsg(String(e)));
+            }}
+            onClearWps={() => void clearMissionWaypoints(mission.id)}
+            onDelete={() => void deleteMission(mission.id)}
           />
         ))}
       </div>
 
-      {error && (
-        <div className="mx-3 mb-2 rounded-lg bg-rose-950/60 border border-rose-500/40 px-2.5 py-1.5 text-[11px] font-mono text-rose-200">
-          {error}
+      {statusMsg && (
+        <div className="mx-3 mb-2 rounded-lg bg-slate-900 border border-cyan-500/35 px-2.5 py-1.5 text-[11px] font-mono text-cyan-200">
+          {statusMsg}
         </div>
       )}
 
-      {/* Floating Fleet Action Bar when cards are selected */}
       {selectedCardIds.length > 0 && (
         <div className="mx-3 mb-2 rounded-xl bg-slate-900/95 border border-cyan-500/40 shadow-xl p-2 grid grid-cols-3 gap-1.5">
           <button

@@ -354,6 +354,17 @@ pub fn load_missions(db: State<'_, DbState>) -> Result<Vec<MissionCard>, String>
 }
 
 #[tauri::command]
+pub fn delete_mission(db: State<'_, DbState>, id: String) -> Result<(), String> {
+    let conn = db
+        .0
+        .lock()
+        .map_err(|e| format!("database lock poisoned: {e}"))?;
+    conn.execute("DELETE FROM missions WHERE id = ?1", params![id])
+        .map_err(|e| format!("failed to delete mission: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
 pub fn get_manifest(db: State<'_, DbState>) -> Result<Option<ConfigManifest>, String> {
     let conn = db
         .0

@@ -9,8 +9,12 @@ import { InspectionDrawer } from "./components/InspectionDrawer";
 import { ConnectionModal } from "./components/ConnectionModal";
 import { ConsequenceModal } from "./components/ConsequenceModal";
 import { AlertBanner } from "./components/AlertBanner";
+import { ParametersView } from "./components/ParametersView";
+import { ReplayConsoleView } from "./components/ReplayConsoleView";
+import { SetupCalibrationView } from "./components/SetupCalibrationView";
 
 function App() {
+  const activeTab = useGcsStore((s) => s.activeTab);
   const initFromBackend = useGcsStore((s) => s.initFromBackend);
   const applyTelemetrySnapshot = useGcsStore((s) => s.applyTelemetrySnapshot);
   const pushRaisedAlert = useGcsStore((s) => s.pushRaisedAlert);
@@ -48,9 +52,16 @@ function App() {
       <TopRibbon />
       <AlertBanner />
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        <MissionRail />
-        <SituationMap />
-        <InspectionDrawer />
+        {activeTab === "tactical" && (
+          <>
+            <MissionRail />
+            <SituationMap />
+            <InspectionDrawer />
+          </>
+        )}
+        {activeTab === "parameters" && <ParametersView />}
+        {activeTab === "replay" && <ReplayConsoleView />}
+        {activeTab === "setup" && <SetupCalibrationView />}
       </div>
       <ConnectionModal />
       <ConsequenceModal />

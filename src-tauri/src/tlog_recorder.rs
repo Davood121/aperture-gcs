@@ -7,9 +7,45 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use chrono::Local;
 use mavlink::dialects::ardupilotmega::MavMessage;
 use mavlink::{MavlinkVersion, Message};
+use serde::Serialize;
 use tokio::sync::mpsc;
 
 use crate::mavlink_engine::VehicleStateMap;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TlogFileEntry {
+    pub name: String,
+    pub path: String,
+    pub size_bytes: u64,
+}
+
+pub fn list_tlog_files_in_dir() -> Result<Vec<TlogFileEntry>, String> {
+    let dir = logs_directory();
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let mut entries = Vec::new();
+    let rd = std::fs::read_dir(&dir)
+        .map_err(|e| format!("failed to read logs directory {:?}: {e}", dir))?;
+    for entry in rd.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) == Some("tlog") {
+            let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("flight.tlog")
+                .to_string();
+            entries.push(TlogFileEntry {
+                name,
+                path: path.to_string_lossy().to_string(),
+                size_bytes,
+            });
+        }
+    }
+    entries.sort_by(|a, b| b.name.cmp(&a.name));
+    Ok(entries)
+}
 
 pub struct TlogRecorder {
     writer: Mutex<Option<BufWriter<File>>>,

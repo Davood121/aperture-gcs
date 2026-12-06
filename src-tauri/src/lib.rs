@@ -226,6 +226,183 @@ async fn get_remote_id_status(
     Ok(airspace::check_remote_id(&map))
 }
 
+#[tauri::command]
+fn get_nfz_zones() -> Vec<airspace::NfzZone> {
+    airspace::get_nfz_zones_list()
+}
+
+#[tauri::command]
+fn list_tlog_files() -> Result<Vec<tlog_recorder::TlogFileEntry>, String> {
+    tlog_recorder::list_tlog_files_in_dir()
+}
+
+#[tauri::command]
+async fn get_vehicle_parameters(
+    runtime: State<'_, MavlinkRuntime>,
+    system_id: u8,
+) -> Result<Vec<(String, f32)>, String> {
+    let map = runtime.vehicles.read().await;
+    let Some(v) = map.get(&system_id) else {
+        return Ok(Vec::new());
+    };
+    let mut list: Vec<(String, f32)> = v
+        .parameters
+        .iter()
+        .map(|(k, val)| (k.clone(), *val))
+        .collect();
+    list.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(list)
+}
+
+#[tauri::command]
+async fn request_vehicle_parameters(
+    runtime: State<'_, MavlinkRuntime>,
+    emcon: State<'_, EmconState>,
+    system_id: u8,
+) -> Result<(), String> {
+    send_outbound(
+        &runtime,
+        &emcon,
+        system_id,
+        OutboundCommand::RequestParamList { system_id },
+    )
+    .await
+}
+
+#[tauri::command]
+async fn set_vehicle_parameter(
+    runtime: State<'_, MavlinkRuntime>,
+    emcon: State<'_, EmconState>,
+    system_id: u8,
+    param_id: String,
+    param_value: f32,
+) -> Result<(), String> {
+    send_outbound(
+        &runtime,
+        &emcon,
+        system_id,
+        OutboundCommand::SetParam {
+            system_id,
+            param_id: param_id.clone(),
+            param_value,
+        },
+    )
+    .await?;
+    let mut map = runtime.vehicles.write().await;
+    if let Some(v) = map.get_mut(&system_id) {
+        v.parameters.insert(param_id, param_value);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_status_logs(
+    runtime: State<'_, MavlinkRuntime>,
+    system_id: u8,
+) -> Result<Vec<mavlink_engine::StatusLogEntry>, String> {
+    let map = runtime.vehicles.read().await;
+    Ok(map
+        .get(&system_id)
+        .map(|v| v.status_logs.clone())
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+async fn get_rc_channels(
+    runtime: State<'_, MavlinkRuntime>,
+    system_id: u8,
+) -> Result<[u16; 8], String> {
+    let map = runtime.vehicles.read().await;
+    Ok(map
+        .get(&system_id)
+        .map(|v| v.rc_channels)
+        .unwrap_or([1500; 8]))
+}
+
+#[tauri::command]
+async fn upload_mission_to_vehicle(
+    runtime: State<'_, MavlinkRuntime>,
+    emcon: State<'_, EmconState>,
+    system_id: u8,
+    waypoints: Vec<models::Waypoint>,
+) -> Result<(), String> {
+    send_outbound(
+        &runtime,
+        &emcon,
+        system_id,
+        OutboundCommand::UploadMission {
+            system_id,
+            waypoints,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+async fn fly_to_point(
+    runtime: State<'_, MavlinkRuntime>,
+    emcon: State<'_, EmconState>,
+    system_id: u8,
+    lat: f64,
+    lon: f64,
+    alt_rel: f32,
+) -> Result<(), String> {
+    if let airspace::AirspaceStatus::Denied { reason } = airspace::check_airspace(lat, lon) {
+        return Err(reason);
+    }
+    send_outbound(
+        &runtime,
+        &emcon,
+        system_id,
+        OutboundCommand::FlyHere {
+            system_id,
+            lat,
+            lon,
+            alt_rel,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+async fn calibrate_vehicle(
+    runtime: State<'_, MavlinkRuntime>,
+    emcon: State<'_, EmconState>,
+    system_id: u8,
+    sensor: String,
+) -> Result<(), String> {
+    send_outbound(
+        &runtime,
+        &emcon,
+        system_id,
+        OutboundCommand::CalibrateSensors { system_id, sensor },
+    )
+    .await
+}
+
+#[tauri::command]
+async fn run_motor_test(
+    runtime: State<'_, MavlinkRuntime>,
+    emcon: State<'_, EmconState>,
+    system_id: u8,
+    motor_index: u8,
+    throttle_pct: f32,
+    duration_sec: f32,
+) -> Result<(), String> {
+    send_outbound(
+        &runtime,
+        &emcon,
+        system_id,
+        OutboundCommand::MotorTest {
+            system_id,
+            motor_index,
+            throttle_pct,
+            duration_sec,
+        },
+    )
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     std::panic::set_hook(Box::new(|info| {
@@ -276,6 +453,7 @@ pub fn run() {
             database::get_vehicles,
             database::save_mission,
             database::load_missions,
+            database::delete_mission,
             database::get_manifest,
             start_mavlink_connection,
             stop_mavlink_connection,
@@ -293,6 +471,17 @@ pub fn run() {
             stop_video_stream,
             check_airspace_cmd,
             get_remote_id_status,
+            get_nfz_zones,
+            list_tlog_files,
+            get_vehicle_parameters,
+            request_vehicle_parameters,
+            set_vehicle_parameter,
+            get_status_logs,
+            get_rc_channels,
+            upload_mission_to_vehicle,
+            fly_to_point,
+            calibrate_vehicle,
+            run_motor_test,
             emcon::toggle_emcon,
             emcon::get_emcon_status,
         ])

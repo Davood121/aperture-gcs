@@ -1,29 +1,49 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Map,
   Marker,
   NavigationControl,
   type GeoJSONSource,
+  type MapMouseEvent,
   type StyleSpecification,
 } from "maplibre-gl";
 import { useShallow } from "zustand/react/shallow";
-import { useGcsStore } from "../store/gcsStore";
+import { api } from "../lib/ipc";
+import { useGcsStore, type BasemapMode, type MapTool } from "../store/gcsStore";
 
 function createCircleRing(
   centerLon: number,
   centerLat: number,
-  radiusDeg: number,
+  radiusMeters: number,
   steps = 64
 ): [number, number][] {
+  const latDegPerM = 1 / 111_320;
+  const lonDegPerM = 1 / (111_320 * Math.max(0.2, Math.cos((centerLat * Math.PI) / 180)));
   const coords: [number, number][] = [];
   for (let i = 0; i <= steps; i++) {
     const angle = (i / steps) * Math.PI * 2;
     coords.push([
-      centerLon + Math.cos(angle) * radiusDeg * 1.25,
-      centerLat + Math.sin(angle) * radiusDeg,
+      centerLon + Math.cos(angle) * radiusMeters * lonDegPerM,
+      centerLat + Math.sin(angle) * radiusMeters * latDegPerM,
     ]);
   }
   return coords;
+}
+
+function haversineMeters(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) ** 2;
+  return 6_371_000 * 2 * Math.asin(Math.sqrt(a));
 }
 
 function estimateBatteryAtLanding(
@@ -36,14 +56,7 @@ function estimateBatteryAtLanding(
   if (!lat || !lon || !homeLat || !homeLon) {
     return Math.max(0, Math.round(batteryRemaining - 5));
   }
-  const dLat = ((homeLat - lat) * Math.PI) / 180;
-  const dLon = ((homeLon - lon) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos((lat * Math.PI) / 180) *
-      Math.cos((homeLat * Math.PI) / 180) *
-      Math.sin(dLon / 2) ** 2;
-  const distM = 6371000 * 2 * Math.asin(Math.sqrt(a));
+  const distM = haversineMeters(lat, lon, homeLat, homeLon);
   const rtlCost = Math.min(40, Math.max(5, distM / 250 + 5));
   return Math.max(0, Math.round(batteryRemaining - rtlCost));
 }
@@ -58,6 +71,14 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
       tileSize: 256,
       minzoom: 0,
       maxzoom: 15,
+    },
+    "esri-satellite": {
+      type: "raster",
+      tiles: [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+      maxzoom: 18,
     },
     "sector-grid": {
       type: "geojson",
@@ -95,75 +116,88 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
         ],
       },
     },
-    "range-rings": {
-      type: "geojson",
-      data: {
-        type: "FeatureCollection",
-        features: [0.005, 0.01, 0.015, 0.02].map((r) => ({
-          type: "Feature" as const,
-          properties: {},
-          geometry: {
-            type: "LineString" as const,
-            coordinates: createCircleRing(-122.3785, 37.6218, r),
-          },
-        })),
-      },
-    },
-    "rtl-preview-paths": {
-      type: "geojson",
-      data: {
-        type: "FeatureCollection",
-        features: [],
-      },
-    },
+    "nfz-zones": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+    "vehicle-trails": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+    "mission-path": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+    "measure-path": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+    "rtl-preview-paths": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
   },
   layers: [
     {
       id: "background",
       type: "background",
-      paint: {
-        "background-color": "#080f1c",
-      },
+      paint: { "background-color": "#080f1c" },
     },
     {
       id: "offline-mbtiles-layer",
       type: "raster",
       source: "offline-mbtiles",
-      paint: {
-        "raster-opacity": 0.85,
-      },
+      paint: { "raster-opacity": 0.9 },
+    },
+    {
+      id: "satellite-layer",
+      type: "raster",
+      source: "esri-satellite",
+      layout: { visibility: "none" },
+      paint: { "raster-opacity": 0.9 },
     },
     {
       id: "sector-grid-minor",
       type: "line",
       source: "sector-grid",
       filter: ["==", ["get", "major"], false],
-      paint: {
-        "line-color": "#162a45",
-        "line-width": 1,
-        "line-opacity": 0.8,
-      },
+      paint: { "line-color": "#162a45", "line-width": 1, "line-opacity": 0.65 },
     },
     {
       id: "sector-grid-major",
       type: "line",
       source: "sector-grid",
       filter: ["==", ["get", "major"], true],
+      paint: { "line-color": "#23456e", "line-width": 1.5, "line-opacity": 0.85 },
+    },
+    {
+      id: "nfz-fill",
+      type: "fill",
+      source: "nfz-zones",
+      paint: { "fill-color": "#f43f5e", "fill-opacity": 0.14 },
+    },
+    {
+      id: "nfz-border",
+      type: "line",
+      source: "nfz-zones",
       paint: {
-        "line-color": "#23456e",
-        "line-width": 1.5,
-        "line-opacity": 0.9,
+        "line-color": "#fb7185",
+        "line-width": 2,
+        "line-dasharray": [3, 2],
       },
     },
     {
-      id: "range-rings-lines",
+      id: "vehicle-trails-line",
       type: "line",
-      source: "range-rings",
+      source: "vehicle-trails",
       paint: {
-        "line-color": "#0ea5e9",
-        "line-width": 1,
-        "line-dasharray": [3, 4],
-        "line-opacity": 0.45,
+        "line-color": "#38bdf8",
+        "line-width": 2,
+        "line-opacity": 0.65,
+      },
+    },
+    {
+      id: "mission-path-line",
+      type: "line",
+      source: "mission-path",
+      paint: {
+        "line-color": "#fbbf24",
+        "line-width": 2.5,
+      },
+    },
+    {
+      id: "measure-path-line",
+      type: "line",
+      source: "measure-path",
+      paint: {
+        "line-color": "#34d399",
+        "line-width": 2,
+        "line-dasharray": [2, 2],
       },
     },
     {
@@ -180,25 +214,61 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
   ],
 };
 
+const TOOL_ITEMS: { id: MapTool; label: string }[] = [
+  { id: "select", label: "Select" },
+  { id: "waypoint", label: "+ Waypoint" },
+  { id: "survey", label: "Survey Grid" },
+  { id: "fly_here", label: "Fly Here" },
+  { id: "measure", label: "Measure" },
+];
+
 export function SituationMap() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<Map | null>(null);
   const markersRef = useRef<globalThis.Map<number, Marker>>(new globalThis.Map());
+  const wpMarkersRef = useRef<Marker[]>([]);
   const centeredOnceRef = useRef(false);
+
+  const [measurePoints, setMeasurePoints] = useState<[number, number][]>([]);
+  const [flyFeedback, setFlyFeedback] = useState<string | null>(null);
 
   const {
     liveVehicles,
     mockVehicles,
+    missions,
+    activeMissionId,
     selectedVehicleId,
     rtlPreviewActive,
+    mapTool,
+    basemapMode,
+    nfzZones,
+    vehicleTrails,
+    defaultAltitudeM,
     selectVehicle,
+    setMapTool,
+    setBasemapMode,
+    setDefaultAltitudeM,
+    addWaypointToActiveMission,
+    generateSurveyGridAt,
   } = useGcsStore(
     useShallow((s) => ({
       liveVehicles: s.liveVehicles,
       mockVehicles: s.mockVehicles,
+      missions: s.missions,
+      activeMissionId: s.activeMissionId,
       selectedVehicleId: s.selectedVehicleId,
       rtlPreviewActive: s.rtlPreviewActive,
+      mapTool: s.mapTool,
+      basemapMode: s.basemapMode,
+      nfzZones: s.nfzZones,
+      vehicleTrails: s.vehicleTrails,
+      defaultAltitudeM: s.defaultAltitudeM,
       selectVehicle: s.selectVehicle,
+      setMapTool: s.setMapTool,
+      setBasemapMode: s.setBasemapMode,
+      setDefaultAltitudeM: s.setDefaultAltitudeM,
+      addWaypointToActiveMission: s.addWaypointToActiveMission,
+      generateSurveyGridAt: s.generateSurveyGridAt,
     }))
   );
 
@@ -211,6 +281,9 @@ export function SituationMap() {
         }))
       : mockVehicles;
 
+  const activeMission =
+    missions.find((m) => m.id === activeMissionId) ?? missions[0] ?? null;
+
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
@@ -218,7 +291,7 @@ export function SituationMap() {
       container: containerRef.current,
       style: DARK_TACTICAL_STYLE,
       center: [-122.3785, 37.6218],
-      zoom: 13.5,
+      zoom: 14,
       attributionControl: false,
     });
 
@@ -232,16 +305,71 @@ export function SituationMap() {
     return () => {
       markersRef.current.forEach((m) => m.remove());
       markersRef.current.clear();
+      wpMarkersRef.current.forEach((m) => m.remove());
+      wpMarkersRef.current = [];
       map.remove();
       mapRef.current = null;
     };
   }, []);
 
+  // Handle interactive map clicks
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    // Update vehicle markers
+    const onClick = (e: MapMouseEvent) => {
+      const { lng, lat } = e.lngLat;
+      if (mapTool === "waypoint") {
+        void addWaypointToActiveMission(lat, lng);
+      } else if (mapTool === "survey") {
+        void generateSurveyGridAt(lat, lng);
+        setMapTool("select");
+      } else if (mapTool === "fly_here") {
+        setFlyFeedback(null);
+        void api
+          .flyToPoint(selectedVehicleId, lat, lng, defaultAltitudeM)
+          .then(() => {
+            setFlyFeedback(`GUIDED -> ${lat.toFixed(5)}, ${lng.toFixed(5)} @ ${defaultAltitudeM}m`);
+          })
+          .catch((err) => setFlyFeedback(String(err)));
+      } else if (mapTool === "measure") {
+        setMeasurePoints((prev) => [...prev, [lng, lat]]);
+      }
+    };
+
+    map.on("click", onClick);
+    map.getCanvas().style.cursor = mapTool === "select" ? "" : "crosshair";
+    return () => {
+      map.off("click", onClick);
+    };
+  }, [
+    mapTool,
+    selectedVehicleId,
+    defaultAltitudeM,
+    addWaypointToActiveMission,
+    generateSurveyGridAt,
+    setMapTool,
+  ]);
+
+  // Basemap switcher
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !map.isStyleLoaded()) return;
+    const setVis = (id: string, visible: boolean) => {
+      if (map.getLayer(id)) {
+        map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
+      }
+    };
+    setVis("offline-mbtiles-layer", basemapMode === "offline");
+    setVis("satellite-layer", basemapMode === "satellite");
+  }, [basemapMode]);
+
+  // Update NFZ, Trails, Mission Path, Measure Path, RTL Paths, Markers
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    // 1. Vehicle Markers
     const activeIds = new Set(displayVehicles.map((v) => v.id));
     markersRef.current.forEach((marker, id) => {
       if (!activeIds.has(id)) {
@@ -251,8 +379,7 @@ export function SituationMap() {
     });
 
     displayVehicles.forEach((vehicle) => {
-      const { lat, lon, yaw, home_lat, home_lon, battery_remaining } =
-        vehicle.telemetry;
+      const { lat, lon, yaw, home_lat, home_lon, battery_remaining } = vehicle.telemetry;
       if (lat === 0 && lon === 0) return;
 
       if (!centeredOnceRef.current && liveVehicles.length > 0) {
@@ -274,10 +401,11 @@ export function SituationMap() {
         el.type = "button";
         el.className =
           "group relative z-20 flex flex-col items-center cursor-pointer focus:outline-none";
-        el.addEventListener("click", () => selectVehicle(vehicle.id));
-        marker = new Marker({ element: el })
-          .setLngLat([lon, lat])
-          .addTo(map);
+        el.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          selectVehicle(vehicle.id);
+        });
+        marker = new Marker({ element: el }).setLngLat([lon, lat]).addTo(map);
         markersRef.current.set(vehicle.id, marker);
       } else {
         marker.setLngLat([lon, lat]);
@@ -302,67 +430,209 @@ export function SituationMap() {
       `;
     });
 
-    // Update dashed RTL preview paths
-    const src = map.getSource("rtl-preview-paths") as GeoJSONSource | undefined;
-    if (src) {
-      if (!rtlPreviewActive) {
-        src.setData({ type: "FeatureCollection", features: [] });
-      } else {
-        const features = displayVehicles
-          .filter(
-            (v) =>
-              v.telemetry.lat !== 0 &&
-              v.telemetry.lon !== 0 &&
-              v.telemetry.home_lat !== 0 &&
-              v.telemetry.home_lon !== 0
-          )
-          .map((v) => ({
+    // 2. Waypoint markers for active mission
+    wpMarkersRef.current.forEach((m) => m.remove());
+    wpMarkersRef.current = [];
+    if (activeMission) {
+      activeMission.waypoints.forEach((wp, idx) => {
+        const el = document.createElement("div");
+        el.className =
+          "w-6 h-6 rounded-full bg-amber-400 text-slate-950 text-[10px] font-mono font-bold flex items-center justify-center border-2 border-slate-950 shadow-lg";
+        el.textContent = String(idx + 1);
+        const m = new Marker({ element: el }).setLngLat([wp.lon, wp.lat]).addTo(map);
+        wpMarkersRef.current.push(m);
+      });
+    }
+
+    // 3. GeoJSON Sources
+    const nfzSrc = map.getSource("nfz-zones") as GeoJSONSource | undefined;
+    if (nfzSrc) {
+      nfzSrc.setData({
+        type: "FeatureCollection",
+        features: nfzZones.map((z) => ({
+          type: "Feature" as const,
+          properties: { name: z.name },
+          geometry: {
+            type: "Polygon" as const,
+            coordinates: [createCircleRing(z.lon, z.lat, z.radius_m)],
+          },
+        })),
+      });
+    }
+
+    const trailSrc = map.getSource("vehicle-trails") as GeoJSONSource | undefined;
+    if (trailSrc) {
+      trailSrc.setData({
+        type: "FeatureCollection",
+        features: Object.entries(vehicleTrails)
+          .filter(([, pts]) => pts.length >= 2)
+          .map(([id, pts]) => ({
             type: "Feature" as const,
-            properties: { id: v.id },
-            geometry: {
-              type: "LineString" as const,
-              coordinates: [
-                [v.telemetry.lon, v.telemetry.lat],
-                [v.telemetry.home_lon, v.telemetry.home_lat],
-              ],
-            },
-          }));
-        src.setData({ type: "FeatureCollection", features });
+            properties: { id },
+            geometry: { type: "LineString" as const, coordinates: pts },
+          })),
+      });
+    }
+
+    const missionSrc = map.getSource("mission-path") as GeoJSONSource | undefined;
+    if (missionSrc) {
+      const coords = activeMission ? activeMission.waypoints.map((w) => [w.lon, w.lat]) : [];
+      missionSrc.setData({
+        type: "FeatureCollection",
+        features:
+          coords.length >= 2
+            ? [
+                {
+                  type: "Feature" as const,
+                  properties: {},
+                  geometry: { type: "LineString" as const, coordinates: coords },
+                },
+              ]
+            : [],
+      });
+    }
+
+    const measureSrc = map.getSource("measure-path") as GeoJSONSource | undefined;
+    if (measureSrc) {
+      measureSrc.setData({
+        type: "FeatureCollection",
+        features:
+          measurePoints.length >= 2
+            ? [
+                {
+                  type: "Feature" as const,
+                  properties: {},
+                  geometry: { type: "LineString" as const, coordinates: measurePoints },
+                },
+              ]
+            : [],
+      });
+    }
+
+    const rtlSrc = map.getSource("rtl-preview-paths") as GeoJSONSource | undefined;
+    if (rtlSrc) {
+      if (!rtlPreviewActive) {
+        rtlSrc.setData({ type: "FeatureCollection", features: [] });
+      } else {
+        rtlSrc.setData({
+          type: "FeatureCollection",
+          features: displayVehicles
+            .filter(
+              (v) =>
+                v.telemetry.lat !== 0 &&
+                v.telemetry.lon !== 0 &&
+                v.telemetry.home_lat !== 0 &&
+                v.telemetry.home_lon !== 0
+            )
+            .map((v) => ({
+              type: "Feature" as const,
+              properties: { id: v.id },
+              geometry: {
+                type: "LineString" as const,
+                coordinates: [
+                  [v.telemetry.lon, v.telemetry.lat],
+                  [v.telemetry.home_lon, v.telemetry.home_lat],
+                ],
+              },
+            })),
+        });
       }
     }
   }, [
     displayVehicles,
     liveVehicles.length,
+    activeMission,
+    nfzZones,
+    vehicleTrails,
+    measurePoints,
     rtlPreviewActive,
     selectedVehicleId,
     selectVehicle,
   ]);
 
+  let totalMeasureM = 0;
+  for (let i = 1; i < measurePoints.length; i++) {
+    totalMeasureM += haversineMeters(
+      measurePoints[i - 1][1],
+      measurePoints[i - 1][0],
+      measurePoints[i][1],
+      measurePoints[i][0]
+    );
+  }
+
   return (
     <main className="relative flex-1 min-w-0 h-full overflow-hidden bg-[#080f1c]">
       <div ref={containerRef} className="absolute inset-0 w-full h-full" />
 
-      <div className="pointer-events-none absolute top-3 left-3 z-20 flex items-center gap-2">
-        <div className="pointer-events-auto px-3 py-1.5 rounded-lg bg-slate-950/85 backdrop-blur-md border border-slate-800/90 text-[11px] font-mono text-slate-300 flex items-center gap-3">
-          <span className="text-cyan-300 font-semibold">SITUATION ZONE</span>
-          <span className="text-slate-600">|</span>
-          <span>
-            {liveVehicles.length > 0
-              ? `${liveVehicles.length} LIVE`
-              : `${mockVehicles.length} MOCK`}
-          </span>
-          <span className="text-slate-600">|</span>
-          <span>SELECTED: SYSID {selectedVehicleId}</span>
-          {rtlPreviewActive && (
-            <>
-              <span className="text-slate-600">|</span>
-              <span className="text-rose-300 font-semibold">
-                RTL CONSEQUENCE PREVIEW
-              </span>
-            </>
-          )}
+      {/* Top Map Tools Toolbar */}
+      <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex items-center justify-between gap-2 flex-wrap">
+        <div className="pointer-events-auto flex items-center gap-1 rounded-xl bg-slate-950/90 backdrop-blur-md border border-slate-800 p-1 shadow-xl">
+          {TOOL_ITEMS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setMapTool(t.id)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                mapTool === t.id
+                  ? "bg-cyan-500 text-slate-950"
+                  : "text-slate-300 hover:bg-slate-800"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+          <div className="h-4 w-px bg-slate-800 mx-1" />
+          <label className="text-[10px] font-mono text-slate-400 pl-1">ALT</label>
+          <input
+            type="number"
+            min={5}
+            max={400}
+            value={defaultAltitudeM}
+            onChange={(e) => setDefaultAltitudeM(Number(e.target.value) || 30)}
+            className="w-12 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[11px] font-mono text-cyan-200"
+          />
+          <span className="text-[10px] font-mono text-slate-500 pr-1.5">m</span>
+        </div>
+
+        {/* Basemap Switcher */}
+        <div className="pointer-events-auto flex items-center gap-1 rounded-xl bg-slate-950/90 backdrop-blur-md border border-slate-800 p-1 shadow-xl">
+          {(["offline", "satellite", "grid"] as BasemapMode[]).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => setBasemapMode(mode)}
+              className={`px-2.5 py-1 rounded-lg text-[10px] font-mono uppercase cursor-pointer ${
+                basemapMode === mode
+                  ? "bg-slate-800 text-cyan-300 border border-cyan-500/40"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              {mode}
+            </button>
+          ))}
         </div>
       </div>
+
+      {/* Measure / Fly-Here Feedback */}
+      {(measurePoints.length > 0 || flyFeedback) && (
+        <div className="pointer-events-auto absolute bottom-4 left-1/2 -translate-x-1/2 z-20 rounded-xl bg-slate-950/90 border border-slate-700 px-3.5 py-2 flex items-center gap-3 text-xs font-mono shadow-xl">
+          {measurePoints.length > 0 && (
+            <>
+              <span className="text-emerald-300">
+                DIST: {totalMeasureM.toFixed(1)}m ({measurePoints.length} pts)
+              </span>
+              <button
+                type="button"
+                onClick={() => setMeasurePoints([])}
+                className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+              >
+                Clear
+              </button>
+            </>
+          )}
+          {flyFeedback && <span className="text-cyan-300">{flyFeedback}</span>}
+        </div>
+      )}
     </main>
   );
 }

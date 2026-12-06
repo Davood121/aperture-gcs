@@ -5,12 +5,24 @@ import {
   type ConfigManifest,
   type FeasibilityResult,
   type MissionCard,
+  type NfzZone,
   type OperatorIntent,
   type TelemetryAlert,
   type TelemetrySnapshot,
   type Vehicle,
   type VehicleTelemetry,
+  type Waypoint,
 } from "../lib/ipc";
+
+export type WorkspaceTab = "tactical" | "parameters" | "replay" | "setup";
+export type MapTool = "select" | "waypoint" | "survey" | "fly_here" | "measure";
+export type BasemapMode = "offline" | "satellite" | "grid";
+
+export interface TelemetryHistoryPoint {
+  alt: number;
+  bat: number;
+  vibe: number;
+}
 
 export interface MockVehicleMarker {
   id: number;
@@ -52,12 +64,16 @@ const INITIAL_MOCK_MARKERS: MockVehicleMarker[] = [
 ];
 
 interface GcsState {
+  activeTab: WorkspaceTab;
+  mapTool: MapTool;
+  basemapMode: BasemapMode;
   dbVehicles: Vehicle[];
   dbLoaded: boolean;
   mockVehicles: MockVehicleMarker[];
   liveVehicles: VehicleTelemetry[];
   missions: MissionCard[];
   selectedCardIds: string[];
+  activeMissionId: string | null;
   selectedVehicleId: number;
   drawerOpen: boolean;
   connectionModalOpen: boolean;
@@ -76,6 +92,15 @@ interface GcsState {
   configManifest: ConfigManifest | null;
   criticalAlerts: AlertRaisedPayload[];
   warningToasts: AlertRaisedPayload[];
+  nfzZones: NfzZone[];
+  vehicleTrails: Record<number, [number, number][]>;
+  telemetryHistory: Record<number, TelemetryHistoryPoint[]>;
+  defaultAltitudeM: number;
+  setActiveTab: (tab: WorkspaceTab) => void;
+  setMapTool: (tool: MapTool) => void;
+  setBasemapMode: (mode: BasemapMode) => void;
+  setActiveMissionId: (id: string | null) => void;
+  setDefaultAltitudeM: (alt: number) => void;
   initFromBackend: () => Promise<void>;
   selectVehicle: (id: number) => void;
   setDrawerOpen: (open: boolean) => void;
@@ -85,6 +110,11 @@ interface GcsState {
   toggleCardSelection: (id: string) => void;
   clearCardSelection: () => void;
   createMission: (name: string, assignedVehicleId: number) => Promise<void>;
+  deleteMission: (id: string) => Promise<void>;
+  addWaypointToActiveMission: (lat: number, lon: number) => Promise<void>;
+  generateSurveyGridAt: (centerLat: number, centerLon: number) => Promise<void>;
+  clearMissionWaypoints: (missionId: string) => Promise<void>;
+  uploadMissionToVehicle: (systemId: number, missionId: string) => Promise<void>;
   executeMissionIntent: (intent: OperatorIntent) => Promise<void>;
   forceExecutePending: () => Promise<void>;
   cancelConsequence: () => void;
@@ -99,12 +129,16 @@ interface GcsState {
 }
 
 export const useGcsStore = create<GcsState>((set, get) => ({
+  activeTab: "tactical",
+  mapTool: "select",
+  basemapMode: "offline",
   dbVehicles: [],
   dbLoaded: false,
   mockVehicles: INITIAL_MOCK_MARKERS,
   liveVehicles: [],
   missions: [],
   selectedCardIds: [],
+  activeMissionId: null,
   selectedVehicleId: 1,
   drawerOpen: true,
   connectionModalOpen: false,
@@ -120,20 +154,33 @@ export const useGcsStore = create<GcsState>((set, get) => ({
   configManifest: null,
   criticalAlerts: [],
   warningToasts: [],
+  nfzZones: [],
+  vehicleTrails: {},
+  telemetryHistory: {},
+  defaultAltitudeM: 30,
+
+  setActiveTab: (tab) => set({ activeTab: tab }),
+  setMapTool: (tool) => set({ mapTool: tool }),
+  setBasemapMode: (mode) => set({ basemapMode: mode }),
+  setActiveMissionId: (id) => set({ activeMissionId: id }),
+  setDefaultAltitudeM: (alt) => set({ defaultAltitudeM: Math.max(5, Math.min(400, alt)) }),
 
   initFromBackend: async () => {
     try {
-      const [vehicles, loadedMissions, emcon, manifest] = await Promise.all([
+      const [vehicles, loadedMissions, emcon, manifest, zones] = await Promise.all([
         api.getVehicles(),
         api.loadMissions(),
         api.getEmconStatus(),
         api.getManifest(),
+        api.getNfzZones(),
       ]);
       set({
         dbVehicles: vehicles,
         missions: loadedMissions,
+        activeMissionId: loadedMissions[0]?.id ?? null,
         emconActive: emcon,
         configManifest: manifest,
+        nfzZones: zones,
         dbLoaded: true,
       });
     } catch (err) {
@@ -143,9 +190,7 @@ export const useGcsStore = create<GcsState>((set, get) => ({
   },
 
   selectVehicle: (id) => set({ selectedVehicleId: id, drawerOpen: true }),
-
   setDrawerOpen: (open) => set({ drawerOpen: open }),
-
   setConnectionModalOpen: (open) => set({ connectionModalOpen: open }),
 
   connectLink: async (linkType, address) => {
@@ -157,8 +202,7 @@ export const useGcsStore = create<GcsState>((set, get) => ({
       return {
         activeConnections: next,
         connected: next.length > 0,
-        connectionLabel:
-          next.length > 1 ? `${next.length} LINKS` : address,
+        connectionLabel: next.length > 1 ? `${next.length} LINKS` : address,
         connectionModalOpen: false,
       };
     });
@@ -174,11 +218,7 @@ export const useGcsStore = create<GcsState>((set, get) => ({
         activeConnections: next,
         connected: next.length > 0,
         connectionLabel:
-          next.length === 0
-            ? "OFFLINE"
-            : next.length === 1
-              ? next[0]
-              : `${next.length} LINKS`,
+          next.length === 0 ? "OFFLINE" : next.length === 1 ? next[0] : `${next.length} LINKS`,
         linkQuality: next.length === 0 ? 0 : state.linkQuality,
       };
     });
@@ -188,6 +228,7 @@ export const useGcsStore = create<GcsState>((set, get) => ({
     set((state) => {
       const exists = state.selectedCardIds.includes(id);
       return {
+        activeMissionId: id,
         selectedCardIds: exists
           ? state.selectedCardIds.filter((c) => c !== id)
           : [...state.selectedCardIds, id],
@@ -212,22 +253,111 @@ export const useGcsStore = create<GcsState>((set, get) => ({
       },
     };
     await api.saveMission(mission);
-    set((state) => ({ missions: [mission, ...state.missions] }));
+    set((state) => ({
+      missions: [mission, ...state.missions],
+      activeMissionId: mission.id,
+    }));
+  },
+
+  deleteMission: async (id) => {
+    await api.deleteMission(id);
+    set((state) => {
+      const next = state.missions.filter((m) => m.id !== id);
+      return {
+        missions: next,
+        selectedCardIds: state.selectedCardIds.filter((c) => c !== id),
+        activeMissionId: state.activeMissionId === id ? (next[0]?.id ?? null) : state.activeMissionId,
+      };
+    });
+  },
+
+  addWaypointToActiveMission: async (lat, lon) => {
+    let target = get().missions.find((m) => m.id === get().activeMissionId);
+    if (!target) {
+      await get().createMission(`Flight Plan #${get().missions.length + 1}`, get().selectedVehicleId);
+      target = get().missions[0];
+    }
+    if (!target) return;
+
+    const nextWp: Waypoint = {
+      seq: target.waypoints.length,
+      lat,
+      lon,
+      alt_relative: get().defaultAltitudeM,
+      speed_ms: 8,
+      loiter_sec: 0,
+    };
+    const updated: MissionCard = {
+      ...target,
+      waypoints: [...target.waypoints, nextWp],
+    };
+    await api.saveMission(updated);
+    set((state) => ({
+      missions: state.missions.map((m) => (m.id === updated.id ? updated : m)),
+    }));
+  },
+
+  generateSurveyGridAt: async (centerLat, centerLon) => {
+    let target = get().missions.find((m) => m.id === get().activeMissionId);
+    if (!target) {
+      await get().createMission(`Survey Grid #${get().missions.length + 1}`, get().selectedVehicleId);
+      target = get().missions[0];
+    }
+    if (!target) return;
+
+    const dLat = 0.0008; // ~90m
+    const dLon = 0.001; // ~90m
+    const alt = get().defaultAltitudeM;
+    const gridOffsets: [number, number][] = [
+      [-dLat, -dLon],
+      [-dLat, dLon],
+      [0, dLon],
+      [0, -dLon],
+      [dLat, -dLon],
+      [dLat, dLon],
+    ];
+    const wps: Waypoint[] = gridOffsets.map(([la, lo], idx) => ({
+      seq: idx,
+      lat: centerLat + la,
+      lon: centerLon + lo,
+      alt_relative: alt,
+      speed_ms: 8,
+      loiter_sec: 0,
+    }));
+    const updated: MissionCard = { ...target, task: "Survey", waypoints: wps };
+    await api.saveMission(updated);
+    set((state) => ({
+      missions: state.missions.map((m) => (m.id === updated.id ? updated : m)),
+    }));
+  },
+
+  clearMissionWaypoints: async (missionId) => {
+    const target = get().missions.find((m) => m.id === missionId);
+    if (!target) return;
+    const updated: MissionCard = { ...target, waypoints: [] };
+    await api.saveMission(updated);
+    set((state) => ({
+      missions: state.missions.map((m) => (m.id === updated.id ? updated : m)),
+    }));
+  },
+
+  uploadMissionToVehicle: async (systemId, missionId) => {
+    const target = get().missions.find((m) => m.id === missionId);
+    if (!target || target.waypoints.length === 0) {
+      throw new Error("Add at least 1 waypoint before uploading.");
+    }
+    await api.uploadMissionToVehicle(systemId, target.waypoints);
   },
 
   executeMissionIntent: async (intent) => {
     const cardIds = get().selectedCardIds;
     if (cardIds.length === 0) return;
-
     if (intent === "ReturnToLaunch") {
       set({ rtlPreviewActive: true });
     }
-
     const result = await api.executeIntent(intent, cardIds);
     if (!result.feasible) {
-      set({
-        pendingConsequence: { result, cardIds },
-      });
+      set({ pendingConsequence: { result, cardIds } });
     } else {
       set({
         pendingConsequence: null,
@@ -246,12 +376,7 @@ export const useGcsStore = create<GcsState>((set, get) => ({
     });
   },
 
-  cancelConsequence: () =>
-    set({
-      pendingConsequence: null,
-      rtlPreviewActive: false,
-    }),
-
+  cancelConsequence: () => set({ pendingConsequence: null, rtlPreviewActive: false }),
   setRtlPreviewActive: (active) => set({ rtlPreviewActive: active }),
 
   toggleEmcon: async () => {
@@ -305,15 +430,38 @@ export const useGcsStore = create<GcsState>((set, get) => ({
     })),
 
   applyTelemetrySnapshot: (snapshot) =>
-    set((state) => ({
-      lastTelemetry: snapshot,
-      liveVehicles: snapshot.vehicles,
-      linkQuality: snapshot.link_quality,
-      activeAlerts: snapshot.active_alerts,
-      selectedVehicleId:
-        snapshot.vehicles.length > 0 &&
-        !snapshot.vehicles.some((v) => v.id === state.selectedVehicleId)
-          ? snapshot.vehicles[0].id
-          : state.selectedVehicleId,
-    })),
+    set((state) => {
+      const nextTrails = { ...state.vehicleTrails };
+      const nextHistory = { ...state.telemetryHistory };
+
+      for (const v of snapshot.vehicles) {
+        if (v.lat !== 0 && v.lon !== 0) {
+          const prev = nextTrails[v.id] ?? [];
+          const last = prev[prev.length - 1];
+          if (!last || Math.abs(last[0] - v.lon) > 1e-6 || Math.abs(last[1] - v.lat) > 1e-6) {
+            nextTrails[v.id] = [...prev.slice(-119), [v.lon, v.lat]];
+          }
+        }
+        const hPrev = nextHistory[v.id] ?? [];
+        const vibeMag = Math.hypot(v.vibe_x, v.vibe_y, v.vibe_z);
+        nextHistory[v.id] = [
+          ...hPrev.slice(-59),
+          { alt: v.alt_relative, bat: v.battery_voltage, vibe: vibeMag },
+        ];
+      }
+
+      return {
+        lastTelemetry: snapshot,
+        liveVehicles: snapshot.vehicles,
+        linkQuality: snapshot.link_quality,
+        activeAlerts: snapshot.active_alerts,
+        vehicleTrails: nextTrails,
+        telemetryHistory: nextHistory,
+        selectedVehicleId:
+          snapshot.vehicles.length > 0 &&
+          !snapshot.vehicles.some((v) => v.id === state.selectedVehicleId)
+            ? snapshot.vehicles[0].id
+            : state.selectedVehicleId,
+      };
+    }),
 }));

@@ -16,6 +16,31 @@ pub enum AirspaceStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NfzZone {
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub radius_m: f64,
+}
+
+pub fn get_nfz_zones_list() -> Vec<NfzZone> {
+    vec![
+        NfzZone {
+            name: "SITL Home Restricted Zone (500m)".to_string(),
+            lat: MOCK_NFZ_LAT,
+            lon: MOCK_NFZ_LON,
+            radius_m: MOCK_NFZ_RADIUS_M,
+        },
+        NfzZone {
+            name: "Bay Sector Alpha NFZ (500m)".to_string(),
+            lat: 37.6218,
+            lon: -122.3785,
+            radius_m: 500.0,
+        },
+    ]
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RemoteIdStatus {
     pub transmitting: bool,
     pub label: String,

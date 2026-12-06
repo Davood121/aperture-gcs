@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { useGcsStore } from "../store/gcsStore";
+import { useGcsStore, type WorkspaceTab } from "../store/gcsStore";
 
 function formatUtcClock(date: Date): string {
   return date.toISOString().slice(11, 19) + " UTC";
@@ -36,10 +36,12 @@ export function TopRibbon() {
     connectionLabel,
     drawerOpen,
     emconActive,
+    activeTab,
     setDrawerOpen,
     setConnectionModalOpen,
     disconnectLink,
     toggleEmcon,
+    setActiveTab,
   } = useGcsStore(
     useShallow((s) => ({
       liveVehicles: s.liveVehicles,
@@ -50,10 +52,12 @@ export function TopRibbon() {
       connectionLabel: s.connectionLabel,
       drawerOpen: s.drawerOpen,
       emconActive: s.emconActive,
+      activeTab: s.activeTab,
       setDrawerOpen: s.setDrawerOpen,
       setConnectionModalOpen: s.setConnectionModalOpen,
       disconnectLink: s.disconnectLink,
       toggleEmcon: s.toggleEmcon,
+      setActiveTab: s.setActiveTab,
     }))
   );
 
@@ -110,6 +114,31 @@ export function TopRibbon() {
         </div>
 
         <div className="h-5 w-px bg-slate-800" />
+
+        {/* Workspace Mode Tabs */}
+        <nav className="flex items-center gap-1 bg-slate-900/80 border border-slate-800 rounded-lg p-0.5">
+          {(
+            [
+              { id: "tactical", label: "Tactical" },
+              { id: "parameters", label: "Params" },
+              { id: "replay", label: "Replay & Logs" },
+              { id: "setup", label: "Setup & Cal" },
+            ] as { id: WorkspaceTab; label: string }[]
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                activeTab === tab.id
+                  ? "bg-cyan-500 text-slate-950"
+                  : "text-slate-400 hover:text-slate-100"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </nav>
 
         {/* Mission-Readiness Ring */}
         <div className="flex items-center gap-2.5 bg-slate-900/70 border border-slate-800 rounded-full pl-2 pr-3 py-1">
