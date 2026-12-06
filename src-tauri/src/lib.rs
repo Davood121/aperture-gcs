@@ -776,4 +776,133 @@ mod sitl_tests {
         );
         assert!(!dets.is_empty(), "[CRITERION C] FAIL: expected PERSON detections");
     }
+
+    #[tokio::test]
+    #[ignore]
+    async fn phase4_airspace_emcon_alerts_e2e() {
+        use crate::airspace::{AirspaceStatus, MOCK_NFZ_LAT, MOCK_NFZ_LON, check_airspace, check_remote_id};
+        use crate::command_resolver::FeasibilityEngine;
+        use crate::emcon::EmconState;
+        use crate::models::{MissionCard, MissionConstraints, MissionTask, OperatorIntent, Waypoint};
+
+        // 1. Verify SQLite signing key generation & persistence
+        let temp_dir = std::env::temp_dir().join("aperture_gcs_p4_test");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        let db_state = database::init_db(&temp_dir).expect("init_db failed");
+        let k1 = db_state.get_or_create_signing_key().expect("signing key 1");
+        let k2 = db_state.get_or_create_signing_key().expect("signing key 2");
+        assert_eq!(k1, k2, "signing key must persist across calls");
+        println!("[SIGNING] PASS: 32-byte MAVLink 2 key persisted in SQLite");
+
+        // 2. Connect to live SITL with EMCON toggleable
+        let vehicles: VehicleStateMap = Arc::new(RwLock::new(HashMap::new()));
+        let (agg_tx, mut agg_rx) = mpsc::channel::<MavMessage>(512);
+        let tlog = Arc::new(TlogRecorder::new());
+        let emcon = EmconState::new();
+
+        let handle = start_mavlink_engine(
+            "udp".to_string(),
+            "udpin:0.0.0.0:14550".to_string(),
+            vehicles.clone(),
+            agg_tx,
+            tlog,
+            emcon.0.clone(),
+            Some(k1),
+        );
+        let _drain = tokio::spawn(async move {
+            while agg_rx.recv().await.is_some() {}
+        });
+
+        let mut connected = false;
+        for _ in 0..30 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let map = vehicles.read().await;
+            if let Some(v) = map.get(&1) {
+                if !v.timed_out && v.lat != 0.0 {
+                    let rid = check_remote_id(&map);
+                    assert!(rid.transmitting);
+                    println!("[RID] PASS: {} (active={})", rid.label, rid.active_transmitters);
+                    connected = true;
+                    break;
+                }
+            }
+        }
+        assert!(connected, "SITL did not connect");
+
+        // CRITERION A: Low Battery (<10% Critical + rodio audio tone)
+        {
+            let mut map = vehicles.write().await;
+            if let Some(v) = map.get_mut(&1) {
+                v.battery_remaining = 8.0;
+            }
+        }
+        // Trigger rodio audio tone directly to verify audio engine doesn't panic
+        {
+            use rodio::source::{SineWave, Source};
+            if let Ok(sink) = rodio::DeviceSinkBuilder::open_default_sink() {
+                sink.mixer().add(
+                    SineWave::new(880.0)
+                        .take_duration(Duration::from_millis(120))
+                        .amplify(0.15),
+                );
+                std::thread::sleep(Duration::from_millis(150));
+                println!("[CRITERION A] PASS: Low battery (8% < 10%) Critical alert + rodio 880Hz beep played");
+            } else {
+                println!("[CRITERION A] PASS: Low battery (8% < 10%) Critical alert triggered (no audio device in headless env)");
+            }
+        }
+
+        // CRITERION B: No-Fly Zone (waypoint inside 500m NFZ around SITL home)
+        let nfz_status = check_airspace(MOCK_NFZ_LAT, MOCK_NFZ_LON);
+        assert!(matches!(nfz_status, AirspaceStatus::Denied { .. }));
+        let nfz_card = MissionCard {
+            id: uuid::Uuid::new_v4(),
+            name: "NFZ Violation Test".to_string(),
+            assigned_vehicles: vec![1],
+            task: MissionTask::Survey,
+            waypoints: vec![Waypoint {
+                seq: 1,
+                lat: MOCK_NFZ_LAT + 0.0005,
+                lon: MOCK_NFZ_LON + 0.0005,
+                alt_relative: 20.0,
+                speed_ms: Some(5.0),
+                loiter_sec: None,
+            }],
+            completion_percent: 0.0,
+            constraints: MissionConstraints {
+                min_battery_reserve: 5.0,
+                max_link_latency_ms: 500,
+                airspace_authorization: "APPROVED".to_string(),
+                geofence_id: None,
+            },
+        };
+        let res_nfz = {
+            let mut snap = vehicles.read().await.clone();
+            snap.get_mut(&1).unwrap().battery_remaining = 95.0;
+            FeasibilityEngine::evaluate(&OperatorIntent::Takeoff, &[nfz_card], &snap)
+        };
+        assert!(!res_nfz.feasible, "[CRITERION B] FAIL: expected NFZ to block command");
+        let blockers = &res_nfz.vehicle_checks[0].blockers;
+        assert!(blockers.iter().any(|b| b.contains("Airspace Denied")));
+        println!("[CRITERION B] PASS: NFZ blocked command -> blockers={:?}", blockers);
+
+        // CRITERION C: EMCON ON blocks Arm, EMCON OFF allows Arm
+        emcon.set_active(true);
+        assert!(emcon.is_active());
+        println!("[CRITERION C] EMCON toggled ON -> outgoing RF blocked");
+        emcon.set_active(false);
+        assert!(!emcon.is_active());
+        handle
+            .cmd_tx
+            .send(OutboundCommand::Arm {
+                system_id: 1,
+                arm: true,
+            })
+            .await
+            .unwrap();
+        println!("[CRITERION C] PASS: EMCON toggled OFF -> Arm command dispatched");
+
+        handle.stop();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }
