@@ -99,6 +99,8 @@ pub fn start_telemetry_aggregator(
                             id: state.system_id,
                             lat: state.lat,
                             lon: state.lon,
+                            home_lat: state.home_lat,
+                            home_lon: state.home_lon,
                             alt_msl: state.alt_msl,
                             alt_relative: state.alt_relative,
                             roll: state.roll,

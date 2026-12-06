@@ -1,3 +1,4 @@
+mod command_resolver;
 mod database;
 mod mavlink_engine;
 mod models;
@@ -13,7 +14,7 @@ use tokio::sync::{Mutex, RwLock, mpsc};
 
 use crate::mavlink_engine::{
     MavlinkEngineHandle, OutboundCommand, VehicleStateMap, list_available_serial_ports,
-    start_mavlink_engine,
+    normalize_address, start_mavlink_engine,
 };
 use crate::telemetry_aggregator::{
     LatestSnapshot, create_snapshot_store, start_telemetry_aggregator,
@@ -25,7 +26,34 @@ pub struct MavlinkRuntime {
     pub agg_tx: mpsc::Sender<MavMessage>,
     pub tlog: Arc<TlogRecorder>,
     pub latest_snapshot: LatestSnapshot,
-    pub active_handle: Mutex<Option<MavlinkEngineHandle>>,
+    pub active_handles: Mutex<HashMap<String, MavlinkEngineHandle>>,
+}
+
+impl MavlinkRuntime {
+    pub async fn send_to_vehicle(&self, system_id: u8, cmd: OutboundCommand) -> Result<(), String> {
+        let conn_id = {
+            let map = self.vehicles.read().await;
+            map.get(&system_id).map(|v| v.connection_id.clone())
+        };
+        let handles = self.active_handles.lock().await;
+        if let Some(cid) = conn_id {
+            if let Some(handle) = handles.get(&cid) {
+                return handle
+                    .cmd_tx
+                    .send(cmd)
+                    .await
+                    .map_err(|e| format!("failed to queue MAVLink command: {e}"));
+            }
+        }
+        if let Some(handle) = handles.values().next() {
+            return handle
+                .cmd_tx
+                .send(cmd)
+                .await
+                .map_err(|e| format!("failed to queue MAVLink command: {e}"));
+        }
+        Err("no active MAVLink connection".to_string())
+    }
 }
 
 #[tauri::command]
@@ -34,8 +62,9 @@ async fn start_mavlink_connection(
     link_type: String,
     address: String,
 ) -> Result<(), String> {
-    let mut guard = runtime.active_handle.lock().await;
-    if let Some(prev) = guard.take() {
+    let key = normalize_address(&link_type, &address);
+    let mut guard = runtime.active_handles.lock().await;
+    if let Some(prev) = guard.remove(&key) {
         prev.stop();
     }
     let handle = start_mavlink_engine(
@@ -45,15 +74,24 @@ async fn start_mavlink_connection(
         runtime.agg_tx.clone(),
         runtime.tlog.clone(),
     );
-    *guard = Some(handle);
+    guard.insert(key, handle);
     Ok(())
 }
 
 #[tauri::command]
-async fn stop_mavlink_connection(runtime: State<'_, MavlinkRuntime>) -> Result<(), String> {
-    let mut guard = runtime.active_handle.lock().await;
-    if let Some(prev) = guard.take() {
-        prev.stop();
+async fn stop_mavlink_connection(
+    runtime: State<'_, MavlinkRuntime>,
+    address: Option<String>,
+) -> Result<(), String> {
+    let mut guard = runtime.active_handles.lock().await;
+    if let Some(addr) = address {
+        if let Some(prev) = guard.remove(&addr) {
+            prev.stop();
+        }
+    } else {
+        for (_, prev) in guard.drain() {
+            prev.stop();
+        }
     }
     runtime.tlog.flush().await;
     Ok(())
@@ -66,22 +104,15 @@ fn list_serial_ports() -> Result<Vec<String>, String> {
 
 async fn send_outbound(
     runtime: &State<'_, MavlinkRuntime>,
+    system_id: u8,
     cmd: OutboundCommand,
 ) -> Result<(), String> {
-    let guard = runtime.active_handle.lock().await;
-    let handle = guard
-        .as_ref()
-        .ok_or_else(|| "no active MAVLink connection".to_string())?;
-    handle
-        .cmd_tx
-        .send(cmd)
-        .await
-        .map_err(|e| format!("failed to queue MAVLink command: {e}"))
+    runtime.send_to_vehicle(system_id, cmd).await
 }
 
 #[tauri::command]
 async fn arm_vehicle(runtime: State<'_, MavlinkRuntime>, system_id: u8) -> Result<(), String> {
-    send_outbound(&runtime, OutboundCommand::Arm { system_id, arm: true }).await
+    send_outbound(&runtime, system_id, OutboundCommand::Arm { system_id, arm: true }).await
 }
 
 #[tauri::command]
@@ -90,7 +121,7 @@ async fn set_flight_mode(
     system_id: u8,
     mode: String,
 ) -> Result<(), String> {
-    send_outbound(&runtime, OutboundCommand::SetMode { system_id, mode }).await
+    send_outbound(&runtime, system_id, OutboundCommand::SetMode { system_id, mode }).await
 }
 
 #[tauri::command]
@@ -101,6 +132,7 @@ async fn takeoff(
 ) -> Result<(), String> {
     send_outbound(
         &runtime,
+        system_id,
         OutboundCommand::Takeoff {
             system_id,
             altitude_m,
@@ -111,7 +143,7 @@ async fn takeoff(
 
 #[tauri::command]
 async fn land(runtime: State<'_, MavlinkRuntime>, system_id: u8) -> Result<(), String> {
-    send_outbound(&runtime, OutboundCommand::Land { system_id }).await
+    send_outbound(&runtime, system_id, OutboundCommand::Land { system_id }).await
 }
 
 #[tauri::command]
@@ -119,7 +151,7 @@ async fn return_to_launch(
     runtime: State<'_, MavlinkRuntime>,
     system_id: u8,
 ) -> Result<(), String> {
-    send_outbound(&runtime, OutboundCommand::ReturnToLaunch { system_id }).await
+    send_outbound(&runtime, system_id, OutboundCommand::ReturnToLaunch { system_id }).await
 }
 
 #[tauri::command]
@@ -166,7 +198,7 @@ pub fn run() {
                 agg_tx,
                 tlog,
                 latest_snapshot,
-                active_handle: Mutex::new(None),
+                active_handles: Mutex::new(HashMap::new()),
             });
 
             Ok(())
@@ -185,6 +217,8 @@ pub fn run() {
             land,
             return_to_launch,
             replay_tlog,
+            command_resolver::execute_intent,
+            command_resolver::force_execute_intent,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

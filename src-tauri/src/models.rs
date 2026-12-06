@@ -121,6 +121,8 @@ pub struct VehicleTelemetry {
     pub id: u8,
     pub lat: f64,
     pub lon: f64,
+    pub home_lat: f64,
+    pub home_lon: f64,
     pub alt_msl: f32,
     pub alt_relative: f32,
     pub roll: f32,

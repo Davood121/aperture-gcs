@@ -24,10 +24,13 @@ pub enum OutboundCommand {
 pub struct VehicleRawState {
     pub system_id: u8,
     pub component_id: u8,
+    pub connection_id: String,
     pub last_seen: Instant,
     pub timed_out: bool,
     pub lat: f64,
     pub lon: f64,
+    pub home_lat: f64,
+    pub home_lon: f64,
     pub alt_msl: f32,
     pub alt_relative: f32,
     pub roll: f32,
@@ -54,10 +57,13 @@ impl VehicleRawState {
         Self {
             system_id,
             component_id,
+            connection_id: String::new(),
             last_seen: Instant::now(),
             timed_out: false,
             lat: 0.0,
             lon: 0.0,
+            home_lat: 0.0,
+            home_lon: 0.0,
             alt_msl: 0.0,
             alt_relative: 0.0,
             roll: 0.0,
@@ -129,7 +135,7 @@ pub fn start_mavlink_engine(
     MavlinkEngineHandle { cmd_tx, stop_tx }
 }
 
-fn normalize_address(link_type: &str, address: &str) -> String {
+pub fn normalize_address(link_type: &str, address: &str) -> String {
     let trimmed = address.trim();
     if link_type.eq_ignore_ascii_case("serial") {
         if trimmed.starts_with("serial:") {
@@ -239,7 +245,7 @@ async fn run_connection_loop(
                                     }
                                     let raw_bytes = serialize_frame(header, &msg);
                                     tlog.record_packet(&raw_bytes).await;
-                                    update_vehicle_state(&vehicles, header, &msg, &tlog).await;
+                                    update_vehicle_state(&vehicles, &address, header, &msg, &tlog).await;
                                     let _ = agg_tx.try_send(msg);
                                 }
                                 Err(_) => {
@@ -287,6 +293,7 @@ fn serialize_frame(header: MavHeader, msg: &MavMessage) -> Vec<u8> {
 
 async fn update_vehicle_state(
     vehicles: &VehicleStateMap,
+    connection_id: &str,
     header: MavHeader,
     msg: &MavMessage,
     tlog: &Arc<TlogRecorder>,
@@ -297,6 +304,7 @@ async fn update_vehicle_state(
         .or_insert_with(|| VehicleRawState::new(header.system_id, header.component_id));
 
     entry.component_id = header.component_id;
+    entry.connection_id = connection_id.to_string();
     entry.last_seen = Instant::now();
     entry.timed_out = false;
     entry.packets_last_window = entry.packets_last_window.saturating_add(1);
@@ -326,8 +334,18 @@ async fn update_vehicle_state(
         MavMessage::GLOBAL_POSITION_INT(pos) => {
             entry.lat = pos.lat as f64 / 1e7;
             entry.lon = pos.lon as f64 / 1e7;
+            if entry.home_lat == 0.0 && entry.home_lon == 0.0 && (pos.lat != 0 || pos.lon != 0) {
+                entry.home_lat = entry.lat;
+                entry.home_lon = entry.lon;
+            }
             entry.alt_msl = pos.alt as f32 / 1000.0;
             entry.alt_relative = pos.relative_alt as f32 / 1000.0;
+        }
+        MavMessage::HOME_POSITION(home) => {
+            if home.latitude != 0 || home.longitude != 0 {
+                entry.home_lat = home.latitude as f64 / 1e7;
+                entry.home_lon = home.longitude as f64 / 1e7;
+            }
         }
         MavMessage::SYS_STATUS(sys) => {
             if sys.voltage_battery != u16::MAX {
