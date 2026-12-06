@@ -74,7 +74,7 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
       tiles: [MAP_TILE_URL],
       tileSize: 256,
       minzoom: 0,
-      maxzoom: 15,
+      maxzoom: 14,
     },
     "esri-satellite": {
       type: "raster",
@@ -360,7 +360,7 @@ export function SituationMap() {
   // Basemap switcher
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map || !mapLoaded) return;
     const setVis = (id: string, visible: boolean) => {
       if (map.getLayer(id)) {
         map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
@@ -368,7 +368,9 @@ export function SituationMap() {
     };
     setVis("offline-mbtiles-layer", basemapMode === "offline");
     setVis("satellite-layer", basemapMode === "satellite");
-  }, [basemapMode]);
+    setVis("sector-grid-minor", basemapMode === "grid");
+    setVis("sector-grid-major", basemapMode === "grid");
+  }, [basemapMode, mapLoaded]);
 
   // Update NFZ, Trails, Mission Path, Measure Path, RTL Paths, Markers
   useEffect(() => {
