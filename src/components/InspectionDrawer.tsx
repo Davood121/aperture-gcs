@@ -196,6 +196,22 @@ export function EscBars({
   );
 }
 
+function haversineDistM(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) ** 2;
+  return 6_371_000 * 2 * Math.asin(Math.sqrt(a));
+}
+
 function plainModeLabel(rawMode: string): string {
   switch (rawMode.toUpperCase()) {
     case "GUIDED":
@@ -221,6 +237,8 @@ export function InspectionDrawer() {
   const {
     liveVehicles,
     mockVehicles,
+    missions,
+    activeMissionId,
     selectedVehicleId,
     drawerOpen,
     configManifest,
@@ -232,6 +250,8 @@ export function InspectionDrawer() {
     useShallow((s) => ({
       liveVehicles: s.liveVehicles,
       mockVehicles: s.mockVehicles,
+      missions: s.missions,
+      activeMissionId: s.activeMissionId,
       selectedVehicleId: s.selectedVehicleId,
       drawerOpen: s.drawerOpen,
       configManifest: s.configManifest,
@@ -254,6 +274,32 @@ export function InspectionDrawer() {
 
   const sysId = telemetry.id;
   const history: TelemetryHistoryPoint[] = telemetryHistory[sysId] ?? [];
+  const activeMission =
+    missions.find((m) => m.id === activeMissionId) ?? missions[0] ?? null;
+  const wpIdx =
+    telemetry.mission_seq >= 2
+      ? Math.min(
+          Math.max(0, (activeMission?.waypoints.length ?? 1) - 1),
+          telemetry.mission_seq - 2
+        )
+      : 0;
+  const targetWp = activeMission?.waypoints[wpIdx];
+  const distToWpM =
+    targetWp && telemetry.lat !== 0 && telemetry.lon !== 0
+      ? haversineDistM(telemetry.lat, telemetry.lon, targetWp.lat, targetWp.lon)
+      : telemetry.lat !== 0 && telemetry.home_lat !== 0
+        ? haversineDistM(
+            telemetry.lat,
+            telemetry.lon,
+            telemetry.home_lat,
+            telemetry.home_lon
+          )
+        : 0;
+  const vertSpeed =
+    history.length >= 2
+      ? (history[history.length - 1].alt - history[history.length - 2].alt) * 5
+      : 0;
+  const headingDeg = ((Math.round(telemetry.yaw) % 360) + 360) % 360;
 
   const runCmd = async (fn: () => Promise<void>) => {
     setCmdError(null);
@@ -329,6 +375,49 @@ export function InspectionDrawer() {
         altRel={telemetry.alt_relative}
         groundspeed={telemetry.groundspeed}
       />
+
+      {/* Tactical HUD Readout Grid (6 parameters) */}
+      <div className="grid grid-cols-3 gap-1.5">
+        <div className="rounded-lg bg-slate-900/80 border border-cyan-500/25 px-2.5 py-1.5 shadow-[0_0_10px_rgba(0,255,255,0.1)]">
+          <div className="text-[9px] uppercase tracking-wider text-slate-400">ALT (REL)</div>
+          <div className="text-xs font-mono font-bold text-cyan-300 mt-0.5">
+            {telemetry.alt_relative.toFixed(1)} m
+          </div>
+        </div>
+        <div className="rounded-lg bg-slate-900/80 border border-cyan-500/25 px-2.5 py-1.5 shadow-[0_0_10px_rgba(0,255,255,0.1)]">
+          <div className="text-[9px] uppercase tracking-wider text-slate-400">GND SPD</div>
+          <div className="text-xs font-mono font-bold text-emerald-300 mt-0.5">
+            {telemetry.groundspeed.toFixed(1)} m/s
+          </div>
+        </div>
+        <div className="rounded-lg bg-slate-900/80 border border-cyan-500/25 px-2.5 py-1.5 shadow-[0_0_10px_rgba(0,255,255,0.1)]">
+          <div className="text-[9px] uppercase tracking-wider text-slate-400">DIST WP</div>
+          <div className="text-xs font-mono font-bold text-amber-300 mt-0.5">
+            {distToWpM >= 1000
+              ? `${(distToWpM / 1000).toFixed(2)} km`
+              : `${Math.round(distToWpM)} m`}
+          </div>
+        </div>
+        <div className="rounded-lg bg-slate-900/80 border border-cyan-500/25 px-2.5 py-1.5 shadow-[0_0_10px_rgba(0,255,255,0.1)]">
+          <div className="text-[9px] uppercase tracking-wider text-slate-400">V/S</div>
+          <div className="text-xs font-mono font-bold text-sky-300 mt-0.5">
+            {vertSpeed >= 0 ? "+" : ""}
+            {vertSpeed.toFixed(1)} m/s
+          </div>
+        </div>
+        <div className="rounded-lg bg-slate-900/80 border border-cyan-500/25 px-2.5 py-1.5 shadow-[0_0_10px_rgba(0,255,255,0.1)]">
+          <div className="text-[9px] uppercase tracking-wider text-slate-400">HEADING</div>
+          <div className="text-xs font-mono font-bold text-cyan-200 mt-0.5">
+            {String(headingDeg).padStart(3, "0")}°
+          </div>
+        </div>
+        <div className="rounded-lg bg-slate-900/80 border border-cyan-500/25 px-2.5 py-1.5 shadow-[0_0_10px_rgba(0,255,255,0.1)]">
+          <div className="text-[9px] uppercase tracking-wider text-slate-400">YAW</div>
+          <div className="text-xs font-mono font-bold text-slate-200 mt-0.5">
+            {telemetry.yaw.toFixed(1)}°
+          </div>
+        </div>
+      </div>
 
       {/* Quick Flight Command Bar */}
       <div className="grid grid-cols-5 gap-1.5">

@@ -163,6 +163,8 @@ export function MissionRail() {
     uploadMissionToVehicle,
     missionUploadProgress,
     liveVehicles,
+    mockVehicles,
+    connected,
     executeMissionIntent,
     setRtlPreviewActive,
   } = useGcsStore(
@@ -178,6 +180,8 @@ export function MissionRail() {
       uploadMissionToVehicle: s.uploadMissionToVehicle,
       missionUploadProgress: s.missionUploadProgress,
       liveVehicles: s.liveVehicles,
+      mockVehicles: s.mockVehicles,
+      connected: s.connected,
       executeMissionIntent: s.executeMissionIntent,
       setRtlPreviewActive: s.setRtlPreviewActive,
     }))
@@ -233,6 +237,51 @@ export function MissionRail() {
           </span>
         )}
       </div>
+
+      {/* Fleet Overview Summary Panel */}
+      {(() => {
+        const assets = liveVehicles.length > 0 ? liveVehicles : mockVehicles.map((m) => m.telemetry);
+        const totalAssets = assets.length;
+        const activeLinks = connected ? liveVehicles.length : 0;
+        const avgReadiness =
+          assets.length === 0
+            ? 0
+            : Math.round(
+                assets.reduce((acc, v) => {
+                  let s = 40;
+                  if (v.ekf_healthy) s += 25;
+                  if (v.fix_type >= 3) s += 20;
+                  if (v.battery_remaining > 20) s += 15;
+                  return acc + s;
+                }, 0) / assets.length
+              );
+        return (
+          <div className="mx-3 mt-3 rounded-xl bg-slate-900/80 border border-cyan-500/25 p-2.5 shadow-[0_0_10px_rgba(0,255,255,0.12)]">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cyan-300">
+                Fleet Overview
+              </span>
+              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-200 border border-cyan-500/30">
+                {connected ? "LIVE LINK" : "DEMO SIM"}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 text-center">
+              <div className="rounded-lg bg-slate-950/80 border border-slate-800 py-1.5 px-1">
+                <div className="text-[9px] uppercase text-slate-400">Assets</div>
+                <div className="text-xs font-mono font-bold text-slate-100">{totalAssets}</div>
+              </div>
+              <div className="rounded-lg bg-slate-950/80 border border-slate-800 py-1.5 px-1">
+                <div className="text-[9px] uppercase text-slate-400">Links</div>
+                <div className="text-xs font-mono font-bold text-emerald-300">{activeLinks}</div>
+              </div>
+              <div className="rounded-lg bg-slate-950/80 border border-slate-800 py-1.5 px-1">
+                <div className="text-[9px] uppercase text-slate-400">Readiness</div>
+                <div className="text-xs font-mono font-bold text-cyan-300">{avgReadiness}%</div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
         {missions.length === 0 && (
