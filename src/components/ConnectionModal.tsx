@@ -4,14 +4,21 @@ import { api } from "../lib/ipc";
 import { useGcsStore } from "../store/gcsStore";
 
 export function ConnectionModal() {
-  const { connectionModalOpen, setConnectionModalOpen, connectLink } =
-    useGcsStore(
-      useShallow((s) => ({
-        connectionModalOpen: s.connectionModalOpen,
-        setConnectionModalOpen: s.setConnectionModalOpen,
-        connectLink: s.connectLink,
-      }))
-    );
+  const {
+    connectionModalOpen,
+    activeConnections,
+    setConnectionModalOpen,
+    connectLink,
+    disconnectLink,
+  } = useGcsStore(
+    useShallow((s) => ({
+      connectionModalOpen: s.connectionModalOpen,
+      activeConnections: s.activeConnections,
+      setConnectionModalOpen: s.setConnectionModalOpen,
+      connectLink: s.connectLink,
+      disconnectLink: s.disconnectLink,
+    }))
+  );
 
   const [linkType, setLinkType] = useState<"udp" | "serial">("udp");
   const [udpPort, setUdpPort] = useState("14550");
@@ -57,10 +64,10 @@ export function ConnectionModal() {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm">
-      <div className="w-96 rounded-2xl bg-slate-950 border border-cyan-500/30 shadow-2xl p-5 space-y-4">
+      <div className="w-[420px] rounded-2xl bg-slate-950 border border-cyan-500/30 shadow-2xl p-5 space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold tracking-wider uppercase text-slate-100">
-            MAVLink Link Connection
+            MAVLink Links ({activeConnections.length} Active)
           </h3>
           <button
             type="button"
@@ -70,6 +77,29 @@ export function ConnectionModal() {
             ✕
           </button>
         </div>
+
+        {activeConnections.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="text-[10px] uppercase tracking-wider text-slate-400">
+              Active Connections
+            </div>
+            {activeConnections.map((addr) => (
+              <div
+                key={addr}
+                className="flex items-center justify-between rounded-lg bg-slate-900/90 border border-slate-800 px-3 py-1.5 text-xs font-mono text-emerald-300"
+              >
+                <span>{addr}</span>
+                <button
+                  type="button"
+                  onClick={() => void disconnectLink(addr)}
+                  className="text-[10px] text-rose-300 hover:text-rose-200 px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 cursor-pointer"
+                >
+                  Drop
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-2">
           <button
@@ -106,7 +136,7 @@ export function ConnectionModal() {
               value={udpPort}
               onChange={(e) => setUdpPort(e.target.value)}
               className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
-              placeholder="14550"
+              placeholder="14550 or 14560"
             />
           </div>
         ) : (
@@ -161,7 +191,7 @@ export function ConnectionModal() {
             onClick={() => setConnectionModalOpen(false)}
             className="px-3.5 py-2 rounded-lg text-xs font-medium bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 cursor-pointer"
           >
-            Cancel
+            Close
           </button>
           <button
             type="button"
@@ -169,7 +199,7 @@ export function ConnectionModal() {
             onClick={() => void handleConnect()}
             className="px-4 py-2 rounded-lg text-xs font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition-colors cursor-pointer disabled:opacity-50"
           >
-            {submitting ? "Connecting..." : "Connect"}
+            {submitting ? "Connecting..." : "Add Link"}
           </button>
         </div>
       </div>

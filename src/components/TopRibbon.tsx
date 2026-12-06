@@ -174,21 +174,20 @@ export function TopRibbon() {
 
       {/* Right Controls & UTC Clock */}
       <div className="flex items-center gap-2.5">
-        {connected ? (
+        <button
+          type="button"
+          onClick={() => setConnectionModalOpen(true)}
+          className="px-3 py-1.5 rounded-md text-xs font-semibold bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/40 transition-colors cursor-pointer"
+        >
+          {connected ? `Links (${connectionLabel})` : "Connect Link"}
+        </button>
+        {connected && (
           <button
             type="button"
             onClick={() => void disconnectLink()}
-            className="px-3 py-1.5 rounded-md text-xs font-medium bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/35 transition-colors cursor-pointer"
+            className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/35 transition-colors cursor-pointer"
           >
-            Disconnect ({connectionLabel})
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setConnectionModalOpen(true)}
-            className="px-3 py-1.5 rounded-md text-xs font-semibold bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/40 transition-colors cursor-pointer"
-          >
-            Connect Link
+            Drop All
           </button>
         )}
         <button

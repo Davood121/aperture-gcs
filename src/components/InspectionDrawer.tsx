@@ -148,6 +148,27 @@ export function EscBars({
   );
 }
 
+function plainModeLabel(rawMode: string): string {
+  switch (rawMode.toUpperCase()) {
+    case "GUIDED":
+      return "Taking Commands";
+    case "LOITER":
+      return "Holding Position";
+    case "AUTO":
+      return "Flying Mission";
+    case "RTL":
+      return "Returning Home";
+    case "LAND":
+      return "Landing";
+    case "STABILIZE":
+      return "Manual Stabilize";
+    case "DISCONNECTED":
+      return "Offline";
+    default:
+      return rawMode;
+  }
+}
+
 export function InspectionDrawer() {
   const { liveVehicles, mockVehicles, selectedVehicleId, drawerOpen, setDrawerOpen } =
     useGcsStore(
@@ -187,19 +208,20 @@ export function InspectionDrawer() {
             <span className="text-sm font-semibold text-slate-100">
               {live ? `SYSID ${sysId}` : "APER-01 (OFFLINE)"}
             </span>
-            <span
-              className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
-                telemetry.armed
-                  ? "bg-rose-500/15 text-rose-300 border-rose-500/35"
-                  : "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-              }`}
-            >
-              {telemetry.flight_mode} {telemetry.armed ? "· ARMED" : ""}
-            </span>
+            {telemetry.armed && (
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border bg-rose-500/15 text-rose-300 border-rose-500/35">
+                ARMED
+              </span>
+            )}
           </div>
-          <p className="text-[11px] text-slate-400 mt-0.5">
-            ALT {telemetry.alt_relative.toFixed(1)}m · {telemetry.groundspeed.toFixed(1)} m/s
-          </p>
+          <div className="mt-1">
+            <div className="text-xs font-semibold text-cyan-200">
+              {plainModeLabel(telemetry.flight_mode)}
+            </div>
+            <div className="text-[10px] font-mono text-slate-500">
+              {telemetry.flight_mode} · ALT {telemetry.alt_relative.toFixed(1)}m · {telemetry.groundspeed.toFixed(1)} m/s
+            </div>
+          </div>
         </div>
         <button
           type="button"
