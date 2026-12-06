@@ -29,6 +29,7 @@ function fixTypeLabel(fixType: number): string {
 export function TopRibbon() {
   const {
     liveVehicles,
+    mockVehicles,
     selectedVehicleId,
     linkQuality,
     activeAlerts,
@@ -45,6 +46,7 @@ export function TopRibbon() {
   } = useGcsStore(
     useShallow((s) => ({
       liveVehicles: s.liveVehicles,
+      mockVehicles: s.mockVehicles,
       selectedVehicleId: s.selectedVehicleId,
       linkQuality: s.linkQuality,
       activeAlerts: s.activeAlerts,
@@ -71,7 +73,9 @@ export function TopRibbon() {
   }, []);
 
   const activeVehicle =
-    liveVehicles.find((v) => v.id === selectedVehicleId) ?? liveVehicles[0];
+    liveVehicles.find((v) => v.id === selectedVehicleId) ??
+    liveVehicles[0] ??
+    mockVehicles[0]?.telemetry;
 
   const criticalAlert = activeAlerts.find((a) => a.severity === "Critical");
   const readiness = activeVehicle
@@ -177,28 +181,28 @@ export function TopRibbon() {
       {/* Live Telemetry Badges */}
       <div className="flex items-center gap-2">
         <span
-          className={`px-2.5 py-1 rounded-md text-xs font-medium border ${
+          className={`px-2.5 py-1 rounded-md text-xs font-semibold border shadow-[0_0_10px_rgba(0,255,255,0.18)] ${
             linkQuality > 0
-              ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/25"
-              : "bg-rose-500/10 text-rose-300 border-rose-500/25"
+              ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/50 shadow-[0_0_10px_rgba(16,185,129,0.28)]"
+              : "bg-rose-500/20 text-rose-200 border-rose-400/50 shadow-[0_0_10px_rgba(244,63,94,0.25)]"
           }`}
         >
           LINK {Math.round(linkQuality)} Hz
         </span>
-        <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-cyan-500/10 text-cyan-300 border border-cyan-500/25">
+        <span className="px-2.5 py-1 rounded-md text-xs font-semibold bg-cyan-500/20 text-cyan-200 border border-cyan-400/50 shadow-[0_0_10px_rgba(0,255,255,0.22)]">
           GPS {fixLabel} · {sats} SAT
         </span>
-        <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-amber-500/10 text-amber-300 border border-amber-500/25">
+        <span className="px-2.5 py-1 rounded-md text-xs font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/50 shadow-[0_0_10px_rgba(245,158,11,0.22)]">
           BAT {batteryPct}% ({batteryVolts}V)
         </span>
         <span
-          className={`px-2.5 py-1 rounded-md text-xs font-medium border ${
+          className={`px-2.5 py-1 rounded-md text-xs font-semibold border ${
             linkQuality > 0
-              ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/25"
-              : "bg-slate-900 text-slate-400 border-slate-800"
+              ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/50"
+              : "bg-slate-900/90 text-cyan-300 border-cyan-500/30"
           }`}
         >
-          {linkQuality > 0 ? "RID: OK" : "RID: STANDBY"}
+          {linkQuality > 0 ? "RID: OK" : "RID: DEMO"}
         </span>
         <span
           title={activeAlerts.map((a) => a.message).join("\n")}

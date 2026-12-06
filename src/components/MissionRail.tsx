@@ -213,7 +213,7 @@ export function MissionRail() {
   };
 
   return (
-    <aside className="relative w-76 shrink-0 border-r border-slate-800/80 bg-slate-950/85 backdrop-blur-md flex flex-col z-10">
+    <aside className="relative w-76 shrink-0 border-r border-cyan-500/25 bg-slate-950/85 backdrop-blur-md flex flex-col z-10 shadow-[0_0_10px_rgba(0,255,255,0.15)]">
       <div className="px-4 py-3 border-b border-slate-800/80 flex items-center justify-between">
         <div>
           <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-300">
