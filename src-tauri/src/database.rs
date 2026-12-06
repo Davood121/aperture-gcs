@@ -99,6 +99,61 @@ fn run_migrations(conn: &Connection) -> Result<(), String> {
 }
 
 impl DbState {
+    pub fn save_manifest(&self, manifest: &ConfigManifest) -> Result<(), String> {
+        let conn = self
+            .0
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+
+        conn.execute(
+            "INSERT INTO manifests (id, firmware_version, parameter_hash, map_version, ai_model_version, signature, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                manifest.id.to_string(),
+                manifest.firmware_version,
+                manifest.parameter_hash,
+                manifest.map_version,
+                manifest.ai_model_version,
+                manifest.signature,
+                Utc::now().to_rfc3339(),
+            ],
+        )
+        .map_err(|e| format!("failed to save manifest: {e}"))?;
+
+        Ok(())
+    }
+
+    pub fn load_latest_manifest(&self) -> Result<Option<ConfigManifest>, String> {
+        let conn = self
+            .0
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, firmware_version, parameter_hash, map_version, ai_model_version, signature
+                 FROM manifests
+                 ORDER BY created_at DESC
+                 LIMIT 1",
+            )
+            .map_err(|e| format!("failed to prepare manifest query: {e}"))?;
+
+        stmt.query_row([], |row| {
+            let id_raw: String = row.get(0)?;
+            let id = Uuid::parse_str(&id_raw).unwrap_or_else(|_| Uuid::nil());
+            Ok(ConfigManifest {
+                id,
+                firmware_version: row.get(1)?,
+                parameter_hash: row.get(2)?,
+                map_version: row.get(3)?,
+                ai_model_version: row.get(4)?,
+                signature: row.get(5)?,
+            })
+        })
+        .optional()
+        .map_err(|e| format!("failed to query manifest: {e}"))
+    }
+
     pub fn get_or_create_signing_key(&self) -> Result<[u8; 32], String> {
         let conn = self
             .0

@@ -5,9 +5,10 @@ use std::time::{Duration, Instant};
 
 use mavlink::dialects::ardupilotmega::{
     COMMAND_LONG_DATA, HEARTBEAT_DATA, MavAutopilot, MavCmd, MavMessage, MavModeFlag, MavState,
-    MavType, REQUEST_DATA_STREAM_DATA,
+    MavType, PARAM_REQUEST_LIST_DATA, REQUEST_DATA_STREAM_DATA,
 };
 use mavlink::{AsyncMavConnection, MavFrame, MavHeader, MavlinkVersion, SigningConfig};
+use sha2::{Digest, Sha256};
 use tokio::sync::{RwLock, mpsc, watch};
 
 use crate::tlog_recorder::TlogRecorder;
@@ -19,6 +20,7 @@ pub enum OutboundCommand {
     Takeoff { system_id: u8, altitude_m: f32 },
     Land { system_id: u8 },
     ReturnToLaunch { system_id: u8 },
+    RequestParamList { system_id: u8 },
 }
 
 #[derive(Debug, Clone)]
@@ -51,6 +53,8 @@ pub struct VehicleRawState {
     pub vibe_z: f32,
     pub packets_last_window: u32,
     pub last_status_text: Option<String>,
+    pub firmware_version: String,
+    pub parameters: HashMap<String, f32>,
 }
 
 impl VehicleRawState {
@@ -84,8 +88,29 @@ impl VehicleRawState {
             vibe_z: 0.0,
             packets_last_window: 0,
             last_status_text: None,
+            firmware_version: "ArduCopter-SITL".to_string(),
+            parameters: HashMap::new(),
         }
     }
+}
+
+pub fn compute_parameters_hash(params: &HashMap<String, f32>) -> String {
+    let mut keys: Vec<&String> = params.keys().collect();
+    keys.sort();
+    let mut hasher = Sha256::new();
+    for k in keys {
+        hasher.update(k.as_bytes());
+        hasher.update(b"=");
+        if let Some(val) = params.get(k) {
+            hasher.update(val.to_bits().to_le_bytes());
+        }
+        hasher.update(b";");
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 pub type VehicleStateMap = Arc<RwLock<HashMap<u8, VehicleRawState>>>;
@@ -409,6 +434,23 @@ async fn update_vehicle_state(
                 entry.last_status_text = Some(text);
             }
         }
+        MavMessage::PARAM_VALUE(pv) => {
+            let name = pv
+                .param_id
+                .to_str()
+                .unwrap_or("")
+                .trim_end_matches('\0')
+                .to_string();
+            if !name.is_empty() {
+                entry.parameters.insert(name, pv.param_value);
+            }
+        }
+        MavMessage::AUTOPILOT_VERSION(av) => {
+            let major = (av.flight_sw_version >> 24) & 0xFF;
+            let minor = (av.flight_sw_version >> 16) & 0xFF;
+            let patch = (av.flight_sw_version >> 8) & 0xFF;
+            entry.firmware_version = format!("ArduPilot-{major}.{minor}.{patch}");
+        }
         _ => {}
     }
 }
@@ -486,6 +528,12 @@ fn build_command_message(cmd: OutboundCommand) -> MavMessage {
                 param5: 0.0,
                 param6: 0.0,
                 param7: 0.0,
+            })
+        }
+        OutboundCommand::RequestParamList { system_id } => {
+            MavMessage::PARAM_REQUEST_LIST(PARAM_REQUEST_LIST_DATA {
+                target_system: system_id,
+                target_component: 1,
             })
         }
     }

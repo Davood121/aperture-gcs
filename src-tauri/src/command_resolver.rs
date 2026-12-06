@@ -5,20 +5,52 @@ use tauri::State;
 use crate::airspace::{AirspaceStatus, check_airspace};
 use crate::database::DbState;
 use crate::emcon::EmconState;
-use crate::mavlink_engine::{OutboundCommand, VehicleRawState};
+use crate::mavlink_engine::{OutboundCommand, VehicleRawState, compute_parameters_hash};
 use crate::models::{
-    FeasibilityResult, MissionCard, MissionConstraints, MissionTask, OperatorIntent,
-    VehicleFeasibility,
+    ConfigManifest, FeasibilityResult, MissionCard, MissionConstraints, MissionTask,
+    OperatorIntent, VehicleFeasibility,
 };
 use crate::MavlinkRuntime;
 
 pub struct FeasibilityEngine;
 
 impl FeasibilityEngine {
+    pub fn pre_arm_check(
+        system_id: u8,
+        manifest: Option<&ConfigManifest>,
+        vehicles: &HashMap<u8, VehicleRawState>,
+    ) -> Vec<String> {
+        let mut blockers = Vec::new();
+        let Some(state) = vehicles.get(&system_id) else {
+            blockers.push(format!("Vehicle {system_id} is not connected."));
+            return blockers;
+        };
+
+        if let Some(baseline) = manifest {
+            let current_hash = compute_parameters_hash(&state.parameters);
+            if current_hash != baseline.parameter_hash {
+                blockers.push(
+                    "Config Drift Detected: Parameters do not match the signed baseline."
+                        .to_string(),
+                );
+            }
+        }
+        blockers
+    }
+
     pub fn evaluate(
         intent: &OperatorIntent,
         cards: &[MissionCard],
         vehicles: &HashMap<u8, VehicleRawState>,
+    ) -> FeasibilityResult {
+        Self::evaluate_with_manifest(intent, cards, vehicles, None)
+    }
+
+    pub fn evaluate_with_manifest(
+        intent: &OperatorIntent,
+        cards: &[MissionCard],
+        vehicles: &HashMap<u8, VehicleRawState>,
+        manifest: Option<&ConfigManifest>,
     ) -> FeasibilityResult {
         let mut target_vehicles: BTreeSet<u8> = BTreeSet::new();
         let mut vehicle_constraints: HashMap<u8, MissionConstraints> = HashMap::new();
@@ -135,7 +167,12 @@ impl FeasibilityEngine {
                         }
                     }
                 }
-                Some(_) => {}
+                Some(_) => {
+                    if matches!(intent, OperatorIntent::Arm) {
+                        let drift_blockers = Self::pre_arm_check(vid, manifest, vehicles);
+                        blockers.extend(drift_blockers);
+                    }
+                }
             }
 
             let can_comply = blockers.is_empty();
@@ -292,9 +329,15 @@ pub async fn execute_intent(
 
     let ids = card_ids.unwrap_or_default();
     let cards = load_target_cards(&db, &ids)?;
+    let manifest = db.load_latest_manifest()?;
     let vehicles_snapshot = runtime.vehicles.read().await.clone();
 
-    let result = FeasibilityEngine::evaluate(&intent, &cards, &vehicles_snapshot);
+    let result = FeasibilityEngine::evaluate_with_manifest(
+        &intent,
+        &cards,
+        &vehicles_snapshot,
+        manifest.as_ref(),
+    );
     if !result.feasible {
         return Ok(result);
     }
@@ -324,4 +367,70 @@ pub async fn force_execute_intent(
         .global_warnings
         .push("OPERATOR OVERRIDE: Command force-executed despite feasibility blockers.".to_string());
     Ok(result)
+}
+
+#[tauri::command]
+pub async fn generate_current_manifest(
+    db: State<'_, DbState>,
+    runtime: State<'_, MavlinkRuntime>,
+    system_id: Option<u8>,
+) -> Result<ConfigManifest, String> {
+    let target_id = {
+        let map = runtime.vehicles.read().await;
+        system_id.unwrap_or_else(|| map.keys().copied().min().unwrap_or(1))
+    };
+
+    let needs_params = {
+        let map = runtime.vehicles.read().await;
+        map.get(&target_id)
+            .map(|v| v.parameters.is_empty())
+            .unwrap_or(true)
+    };
+
+    if needs_params {
+        let _ = runtime
+            .send_to_vehicle(
+                target_id,
+                OutboundCommand::RequestParamList {
+                    system_id: target_id,
+                },
+            )
+            .await;
+        for _ in 0..15 {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let count = runtime
+                .vehicles
+                .read()
+                .await
+                .get(&target_id)
+                .map(|v| v.parameters.len())
+                .unwrap_or(0);
+            if count > 10 {
+                break;
+            }
+        }
+    }
+
+    let (firmware_version, parameter_hash) = {
+        let map = runtime.vehicles.read().await;
+        let state = map
+            .get(&target_id)
+            .ok_or_else(|| format!("Vehicle {target_id} is not connected"))?;
+        (
+            state.firmware_version.clone(),
+            compute_parameters_hash(&state.parameters),
+        )
+    };
+
+    let manifest = ConfigManifest {
+        id: uuid::Uuid::new_v4(),
+        firmware_version,
+        parameter_hash: parameter_hash.clone(),
+        map_version: "sample.mbtiles-1.0".to_string(),
+        ai_model_version: "yolov8n.onnx".to_string(),
+        signature: format!("sha256:{}", &parameter_hash[..16.min(parameter_hash.len())]),
+    };
+
+    db.save_manifest(&manifest)?;
+    Ok(manifest)
 }

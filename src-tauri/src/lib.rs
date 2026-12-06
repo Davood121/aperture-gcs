@@ -283,6 +283,7 @@ pub fn run() {
             replay_tlog,
             command_resolver::execute_intent,
             command_resolver::force_execute_intent,
+            command_resolver::generate_current_manifest,
             start_video_stream,
             stop_video_stream,
             check_airspace_cmd,
