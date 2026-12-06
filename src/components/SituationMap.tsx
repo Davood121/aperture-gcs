@@ -356,6 +356,7 @@ const TOOL_ITEMS: { id: MapTool; label: string }[] = [
   { id: "survey", label: "Survey Grid" },
   { id: "fly_here", label: "Fly Here" },
   { id: "measure", label: "Measure" },
+  { id: "set_gcs", label: "Set GCS" },
 ];
 
 export function SituationMap() {
@@ -367,12 +368,14 @@ export function SituationMap() {
   const centeredOnceRef = useRef(false);
   const centeredGcsRef = useRef(false);
   const lastFollowMeRef = useRef<{ lat: number; lon: number } | null>(null);
+  const pinnedGcsRef = useRef(false);
 
   const [measurePoints, setMeasurePoints] = useState<[number, number][]>([]);
   const [flyFeedback, setFlyFeedback] = useState<string | null>(null);
   const [mapLoaded, setMapLoaded] = useState(false);
   const [followGcs, setFollowGcs] = useState(false);
   const [followDroneMe, setFollowDroneMe] = useState(false);
+  const [isGcsPinned, setIsGcsPinned] = useState(false);
   const [gotoQuery, setGotoQuery] = useState("");
   const [gotoBusy, setGotoBusy] = useState(false);
   const [cursorCoords, setCursorCoords] = useState<{ lat: number; lon: number } | null>(null);
@@ -430,13 +433,73 @@ export function SituationMap() {
   const activeMission =
     missions.find((m) => m.id === activeMissionId) ?? missions[0] ?? null;
 
+  const pinGcsLocation = (lat: number, lon: number) => {
+    pinnedGcsRef.current = true;
+    setIsGcsPinned(true);
+    try {
+      localStorage.setItem("aperture_pinned_gcs", JSON.stringify({ lat, lon }));
+    } catch {
+      // ignore storage errors
+    }
+    setGcsLocation({ lat, lon, label: "GCS (PINNED)", accuracyM: 3 });
+    setFlyFeedback(`GCS PINNED -> ${lat.toFixed(5)}, ${lon.toFixed(5)}`);
+  };
+
+  const resetGcsPin = () => {
+    pinnedGcsRef.current = false;
+    setIsGcsPinned(false);
+    try {
+      localStorage.removeItem("aperture_pinned_gcs");
+    } catch {
+      // ignore
+    }
+    if ("geolocation" in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setGcsLocation({
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude,
+            label: "GCS (LIVE)",
+            accuracyM: pos.coords.accuracy,
+          });
+          mapRef.current?.flyTo({
+            center: [pos.coords.longitude, pos.coords.latitude],
+            zoom: 15,
+          });
+        },
+        () => {},
+        { enableHighAccuracy: true, timeout: 6000, maximumAge: 0 }
+      );
+    }
+    setFlyFeedback("GCS -> Switched back to Auto GPS");
+  };
+
   // Continuous live laptop (GCS) location via watchPosition with IP fallback
   useEffect(() => {
     let cancelled = false;
     let watchId: number | null = null;
 
+    try {
+      const saved = localStorage.getItem("aperture_pinned_gcs");
+      if (saved) {
+        const parsed = JSON.parse(saved) as { lat?: number; lon?: number };
+        if (typeof parsed.lat === "number" && typeof parsed.lon === "number") {
+          pinnedGcsRef.current = true;
+          setIsGcsPinned(true);
+          setGcsLocation({
+            lat: parsed.lat,
+            lon: parsed.lon,
+            label: "GCS (PINNED)",
+            accuracyM: 3,
+          });
+        }
+      }
+    } catch {
+      // ignore malformed storage
+    }
+
     const applyLoc = (lat: number, lon: number, label: string, accuracyM?: number) => {
-      if (cancelled || (!lat && !lon)) return;
+      if (cancelled || pinnedGcsRef.current || (!lat && !lon)) return;
       setGcsLocation({ lat, lon, label, accuracyM });
     };
 
@@ -478,6 +541,10 @@ export function SituationMap() {
   const handleLocateGcs = () => {
     setFollowGcs((prev) => !prev);
     const map = mapRef.current;
+    if (pinnedGcsRef.current && gcsLocation) {
+      map?.flyTo({ center: [gcsLocation.lon, gcsLocation.lat], zoom: 16 });
+      return;
+    }
     if ("geolocation" in navigator) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
@@ -618,6 +685,9 @@ export function SituationMap() {
           .catch((err) => setFlyFeedback(String(err)));
       } else if (mapTool === "measure") {
         setMeasurePoints((prev) => [...prev, [lng, lat]]);
+      } else if (mapTool === "set_gcs") {
+        pinGcsLocation(lat, lng);
+        setMapTool("select");
       }
     };
 
@@ -680,16 +750,28 @@ export function SituationMap() {
 
     if (!gcsMarkerRef.current) {
       const el = document.createElement("div");
-      el.className = "flex flex-col items-center pointer-events-none z-10";
+      el.className = "flex flex-col items-center cursor-grab active:cursor-grabbing z-10";
+      el.title = "Drag to adjust exact GCS position";
       el.innerHTML = `
         <div class="w-4 h-4 rounded-full bg-sky-400 border-2 border-white shadow-[0_0_12px_rgba(56,189,248,0.9)]"></div>
-        <span class="mt-1 px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold bg-slate-950/90 text-sky-300 border border-sky-500/40">${gcsLocation.label}</span>
+        <span data-gcs-label class="mt-1 px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold bg-slate-950/90 text-sky-300 border border-sky-500/40">${gcsLocation.label}</span>
       `;
-      gcsMarkerRef.current = new Marker({ element: el })
+      const marker = new Marker({ element: el, draggable: true })
         .setLngLat([gcsLocation.lon, gcsLocation.lat])
         .addTo(map);
+      marker.on("dragend", () => {
+        const lngLat = marker.getLngLat();
+        pinGcsLocation(lngLat.lat, lngLat.lng);
+      });
+      gcsMarkerRef.current = marker;
     } else {
       gcsMarkerRef.current.setLngLat([gcsLocation.lon, gcsLocation.lat]);
+      const span = gcsMarkerRef.current
+        .getElement()
+        .querySelector("[data-gcs-label]");
+      if (span) {
+        span.textContent = gcsLocation.label;
+      }
     }
 
     if (followGcs) {
@@ -1011,6 +1093,16 @@ export function SituationMap() {
             />
             My Location
           </button>
+          {isGcsPinned && (
+            <button
+              type="button"
+              onClick={resetGcsPin}
+              title="Clear manual GCS pin and return to Auto GPS"
+              className="px-2 py-1 rounded-lg text-[10px] font-mono text-amber-300 hover:bg-slate-800 border border-amber-500/30 cursor-pointer"
+            >
+              Auto GPS
+            </button>
+          )}
           <button
             type="button"
             onClick={handleCenterDrone}

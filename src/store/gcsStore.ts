@@ -15,7 +15,7 @@ import {
 } from "../lib/ipc";
 
 export type WorkspaceTab = "tactical" | "parameters" | "replay" | "setup";
-export type MapTool = "select" | "waypoint" | "survey" | "fly_here" | "measure";
+export type MapTool = "select" | "waypoint" | "survey" | "fly_here" | "measure" | "set_gcs";
 export type BasemapMode = "hybrid" | "dark" | "satellite" | "offline" | "grid";
 
 export interface TelemetryHistoryPoint {
