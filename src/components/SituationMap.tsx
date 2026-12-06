@@ -703,10 +703,17 @@ export function SituationMap() {
       }
     };
 
+    const onContextMenu = (e: MapMouseEvent) => {
+      e.preventDefault();
+      pinGcsLocation(e.lngLat.lat, e.lngLat.lng);
+    };
+
     map.on("click", onClick);
+    map.on("contextmenu", onContextMenu);
     map.getCanvas().style.cursor = mapTool === "select" ? "" : "crosshair";
     return () => {
       map.off("click", onClick);
+      map.off("contextmenu", onContextMenu);
     };
   }, [
     mapTool,
@@ -1098,8 +1105,8 @@ export function SituationMap() {
       <div ref={containerRef} className="absolute inset-0 w-full h-full" />
 
       {/* Top Map Tools Toolbar */}
-      <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex items-center justify-between gap-2 flex-wrap">
-        <div className="pointer-events-auto flex items-center gap-1 rounded-xl bg-slate-950/90 backdrop-blur-md border border-slate-800 p-1 shadow-xl">
+      <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex items-start justify-between gap-2 flex-wrap">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1 max-w-full rounded-xl bg-slate-950/90 backdrop-blur-md border border-slate-800 p-1 shadow-xl">
           {TOOL_ITEMS.map((t) => (
             <button
               key={t.id}
