@@ -17,15 +17,26 @@ Native desktop Ground Control Station built with **Tauri v2**, **Rust**, and **R
    Install from [gstreamer.freedesktop.org](https://gstreamer.freedesktop.org/download/) and ensure `bin` is in `PATH` and `PKG_CONFIG_PATH` points to `lib\pkgconfig` during builds.
 
 ## Development
+Run the platform setup script first to download `yolov8n.onnx`, generate `sample.mbtiles`, and populate the required GStreamer runtime assets into `src-tauri/resources/`:
+
+**Windows (PowerShell):**
 ```powershell
+.\setup.ps1
 npm.cmd install
 npm.cmd run tauri dev
 ```
 
+**Linux (Bash):**
+```bash
+chmod +x setup.sh
+./setup.sh
+npm install
+npm run tauri dev
+```
+
 ## Production Build (`.msi` & `.exe`)
-1. Place offline map tiles at `src-tauri/resources/maps/sample.mbtiles` and YOLOv8n model at `src-tauri/resources/models/yolov8n.onnx`.
-2. Copy required GStreamer runtime DLLs and plugins into `src-tauri/resources/gstreamer/bin` and `src-tauri/resources/gstreamer/lib/gstreamer-1.0`.
-3. Build the installers:
+1. Run `.\setup.ps1` (Windows) or `./setup.sh` (Linux) to populate `src-tauri/resources/` (`models/yolov8n.onnx`, `maps/sample.mbtiles`, and `gstreamer/`).
+2. Build the installers:
    ```powershell
    npm.cmd run tauri build
    ```
