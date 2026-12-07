@@ -113,8 +113,8 @@ export function TopRibbon() {
   const fixLabel = activeVehicle ? fixTypeLabel(activeVehicle.fix_type) : "NO FIX";
 
   return (
-    <header className="h-14 shrink-0 border-b border-cyan-500/20 bg-gradient-to-r from-[#050a14] via-[#081224] to-[#050a14] backdrop-blur-xl px-3 flex items-center justify-between gap-2 z-20 shadow-[0_4px_24px_rgba(0,0,0,0.45)]">
-      <div className="flex items-center gap-3 min-w-0">
+    <header className="h-14 shrink-0 border-b border-cyan-500/20 bg-gradient-to-r from-[#050a14] via-[#081224] to-[#050a14] backdrop-blur-xl px-3 flex items-center justify-between gap-2 z-20 shadow-[0_4px_24px_rgba(0,0,0,0.45)] overflow-hidden">
+      <div className="flex items-center gap-2.5 shrink-0">
         <div className="flex items-center gap-2 shrink-0">
           <div className="relative flex items-center justify-center w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-400/40 shadow-[0_0_12px_rgba(34,211,238,0.22)]">
             <Radar className="w-4 h-4 text-cyan-300" />
@@ -166,8 +166,8 @@ export function TopRibbon() {
           ))}
         </nav>
 
-        {/* Mission-Readiness Ring */}
-        <div className="hidden xl:flex items-center gap-2 bg-slate-900/75 border border-slate-800 rounded-full pl-1.5 pr-3 py-0.5 shrink-0">
+        {/* Mission-Readiness Ring (shown on >=2xl screens to prevent laptop overlap) */}
+        <div className="hidden 2xl:flex items-center gap-2 bg-slate-900/75 border border-slate-800 rounded-full pl-1.5 pr-3 py-0.5 shrink-0">
           <svg width="30" height="30" viewBox="0 0 36 36" className="-rotate-90">
             <circle
               cx="18"
