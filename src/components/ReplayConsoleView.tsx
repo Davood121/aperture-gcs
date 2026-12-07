@@ -40,14 +40,16 @@ export function ReplayConsoleView() {
       api.listTlogFiles(),
       api.getStatusLogs(sysId),
     ]);
-    setLogs(tlogs);
-    setStatusMsgs(msgs);
+    setLogs(Array.isArray(tlogs) ? tlogs : []);
+    setStatusMsgs(Array.isArray(msgs) ? msgs : []);
   }, [sysId]);
 
   useEffect(() => {
     void refreshAll();
     const timer = window.setInterval(() => {
-      void api.getStatusLogs(sysId).then(setStatusMsgs);
+      void api.getStatusLogs(sysId).then((msgs) => {
+        setStatusMsgs(Array.isArray(msgs) ? msgs : []);
+      });
     }, 1000);
     return () => window.clearInterval(timer);
   }, [refreshAll, sysId]);

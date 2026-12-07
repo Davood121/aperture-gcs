@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import { TopRibbon } from "../components/TopRibbon";
 import { MissionRail } from "../components/MissionRail";
 import { InspectionDrawer } from "../components/InspectionDrawer";
@@ -139,17 +139,21 @@ describe("Aperture GCS Commercial UI Suite", () => {
     expect(screen.getByText(/ESC \/ Motor Outputs/i)).toBeInTheDocument();
   });
 
-  it("renders ReplayConsoleView with Scrubber, .tlog Replay, and CSV/HTML Client Report Exports", () => {
+  it("renders ReplayConsoleView with Scrubber, .tlog Replay, and CSV/HTML Client Report Exports", async () => {
     render(<ReplayConsoleView />);
-    expect(screen.getByText(/Flight Replay, Scrubber & Client Reports/i)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText(/Flight Replay, Scrubber & Client Reports/i)).toBeInTheDocument();
+    });
     expect(screen.getByLabelText("Replay Scrubber")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Export CSV/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Export HTML Report/i })).toBeInTheDocument();
   });
 
-  it("renders SetupCalibrationView with built-in Raspberry Pi 4 Camera Link and 1-line auto-setup", () => {
+  it("renders SetupCalibrationView with built-in Raspberry Pi 4 Camera Link and 1-line auto-setup", async () => {
     render(<SetupCalibrationView />);
-    expect(screen.getByText(/Raspberry Pi 4 Camera Link/i)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText(/Raspberry Pi 4 Camera Link/i)).toBeInTheDocument();
+    });
     expect(screen.getByLabelText("Pi Sensor FOV")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Copy 1-Line Pi Auto-Setup/i })).toBeInTheDocument();
   });
