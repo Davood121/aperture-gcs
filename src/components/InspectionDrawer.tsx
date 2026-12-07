@@ -62,7 +62,7 @@ export function PfdHud({
 
       <svg
         viewBox="0 0 240 140"
-        className="w-full h-36 rounded-lg border border-cyan-500/30 bg-slate-950 overflow-hidden shadow-inner"
+        className="w-full h-28 rounded-lg border border-cyan-500/30 bg-slate-950 overflow-hidden shadow-inner"
       >
         <defs>
           <clipPath id="pfd-clip">
@@ -415,8 +415,8 @@ export function InspectionDrawer() {
   };
 
   return (
-    <aside className="w-90 shrink-0 border-l border-cyan-500/20 bg-slate-950/75 backdrop-blur-xl p-4 flex flex-col gap-3 z-20 overflow-y-auto">
-      <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
+    <aside className="w-88 shrink-0 border-l border-cyan-500/20 bg-slate-950/80 backdrop-blur-xl p-3 flex flex-col gap-2.5 z-20 overflow-y-auto">
+      <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
         <div>
           <div className="flex items-center gap-2">
             <span className="text-sm font-semibold text-slate-100">
@@ -532,15 +532,15 @@ export function InspectionDrawer() {
 
       {/* Tactical HUD Readout Grid (6 parameters) */}
       <div className="grid grid-cols-3 gap-1.5">
-        <div className="rounded-lg bg-slate-900/80 border border-cyan-500/25 px-2.5 py-1.5 shadow-[0_0_10px_rgba(0,255,255,0.1)]">
+        <div className="rounded-lg bg-slate-900/80 border border-cyan-500/25 px-2 py-1.5 shadow-[0_0_10px_rgba(0,255,255,0.1)]">
           <div className="text-[9px] uppercase tracking-wider text-slate-400">ALT / AGL</div>
-          <div className="text-xs font-mono font-bold text-cyan-300 mt-0.5">
-            {telemetry.alt_relative.toFixed(1)}m / {aglHeight.toFixed(1)}m
+          <div className="text-[11px] font-mono font-bold text-cyan-300 mt-0.5 whitespace-nowrap">
+            {telemetry.alt_relative.toFixed(1)} / {aglHeight.toFixed(1)} m
           </div>
         </div>
-        <div className="rounded-lg bg-slate-900/80 border border-cyan-500/25 px-2.5 py-1.5 shadow-[0_0_10px_rgba(0,255,255,0.1)]">
+        <div className="rounded-lg bg-slate-900/80 border border-cyan-500/25 px-2 py-1.5 shadow-[0_0_10px_rgba(0,255,255,0.1)]">
           <div className="text-[9px] uppercase tracking-wider text-slate-400">SPD / 3D</div>
-          <div className="text-xs font-mono font-bold text-emerald-300 mt-0.5">
+          <div className="text-[11px] font-mono font-bold text-emerald-300 mt-0.5 whitespace-nowrap">
             {telemetry.groundspeed.toFixed(1)} / {speed3d.toFixed(1)} m/s
           </div>
         </div>

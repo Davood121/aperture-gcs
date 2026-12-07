@@ -146,7 +146,7 @@ export function TopRibbon() {
         <div className="h-5 w-px bg-slate-800 shrink-0" />
 
         {/* Workspace Mode Tabs */}
-        <nav className="flex items-center gap-1 bg-slate-900/90 border border-slate-800 rounded-lg p-0.5 shrink-0">
+        <nav className="flex items-center gap-0.5 bg-slate-900/90 border border-slate-800 rounded-lg p-0.5 shrink-0">
           {(
             [
               { id: "tactical", label: "Tactical", Icon: Compass },
@@ -160,7 +160,7 @@ export function TopRibbon() {
               key={id}
               type="button"
               onClick={() => setActiveTab(id)}
-              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer ${
+              className={`px-2 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-all cursor-pointer ${
                 activeTab === id
                   ? "bg-gradient-to-r from-cyan-500 to-sky-400 text-slate-950 shadow-[0_0_12px_rgba(34,211,238,0.35)]"
                   : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/70"
@@ -172,8 +172,8 @@ export function TopRibbon() {
           ))}
         </nav>
 
-        {/* Mission-Readiness Ring (shown on >=2xl screens to prevent laptop overlap) */}
-        <div className="hidden 2xl:flex items-center gap-2 bg-slate-900/75 border border-slate-800 rounded-full pl-1.5 pr-3 py-0.5 shrink-0">
+        {/* Mission-Readiness Ring (shown on >=1750px screens to prevent laptop clipping) */}
+        <div className="hidden min-[1750px]:flex items-center gap-2 bg-slate-900/75 border border-slate-800 rounded-full pl-1.5 pr-3 py-0.5 shrink-0">
           <svg width="30" height="30" viewBox="0 0 36 36" className="-rotate-90">
             <circle
               cx="18"
@@ -238,7 +238,7 @@ export function TopRibbon() {
           {batteryPct}% ({batteryVolts}V)
         </span>
         <span
-          className={`hidden 2xl:flex px-2 py-1 rounded-md text-[11px] font-mono font-semibold border items-center gap-1.5 whitespace-nowrap ${
+          className={`hidden min-[1750px]:flex px-2 py-1 rounded-md text-[11px] font-mono font-semibold border items-center gap-1.5 whitespace-nowrap ${
             linkQuality > 0
               ? "bg-emerald-500/15 text-emerald-200 border-emerald-400/40"
               : "bg-slate-900/90 text-cyan-300 border-cyan-500/30"
@@ -297,14 +297,14 @@ export function TopRibbon() {
           type="button"
           onClick={() => setDrawerOpen(!drawerOpen)}
           title={drawerOpen ? "Hide Inspector" : "Show Inspector"}
-          className="px-2.5 py-1.5 rounded-md text-[11px] font-medium bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700/80 flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+          className="px-2 py-1.5 rounded-md text-[11px] font-medium bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700/80 flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
         >
           {drawerOpen ? (
             <PanelRightClose className="w-3.5 h-3.5 text-cyan-300" />
           ) : (
             <PanelRightOpen className="w-3.5 h-3.5 text-cyan-300" />
           )}
-          Inspector
+          <span className="hidden min-[1650px]:inline">Inspector</span>
         </button>
         <div className="font-mono text-[11px] tracking-wider text-cyan-200 bg-slate-900/90 border border-slate-800 px-2.5 py-1.5 rounded-md flex items-center gap-1.5 whitespace-nowrap">
           <Clock className="w-3.5 h-3.5 text-cyan-400" />
