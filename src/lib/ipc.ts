@@ -129,6 +129,8 @@ export interface SensorSuite {
   speed_3d_ms: number;
   baro_alt_m: number;
   agl_height_m: number;
+  fc_freemem_kb: number;
+  fc_brkval_kb: number;
 }
 
 export interface VehicleTelemetry {

@@ -613,6 +613,10 @@ async fn update_vehicle_state(
             entry.sensors.flow_y = flow.flow_comp_m_y;
             entry.sensors.flow_quality = flow.quality;
         }
+        MavMessage::MEMINFO(mem) => {
+            entry.sensors.fc_freemem_kb = mem.freemem as f32 / 1024.0;
+            entry.sensors.fc_brkval_kb = mem.brkval as f32 / 1024.0;
+        }
         MavMessage::STATUSTEXT(st) => {
             let text = st
                 .text

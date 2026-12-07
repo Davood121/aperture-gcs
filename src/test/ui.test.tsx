@@ -137,6 +137,8 @@ describe("Aperture GCS Commercial UI Suite", () => {
     expect(screen.getByText("Rangefinder / LiDAR")).toBeInTheDocument();
     expect(screen.getByText(/RC Receiver Inputs/i)).toBeInTheDocument();
     expect(screen.getByText(/ESC \/ Motor Outputs/i)).toBeInTheDocument();
+    expect(screen.getByText(/FC CPU LOAD/i)).toBeInTheDocument();
+    expect(screen.getByText(/FC MEMORY \(MEMINFO\)/i)).toBeInTheDocument();
   });
 
   it("renders ReplayConsoleView with Scrubber, .tlog Replay, and CSV/HTML Client Report Exports", async () => {

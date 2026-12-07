@@ -155,6 +155,8 @@ pub struct SensorSuite {
     pub speed_3d_ms: f32,
     pub baro_alt_m: f32,
     pub agl_height_m: f32,
+    pub fc_freemem_kb: f32,
+    pub fc_brkval_kb: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

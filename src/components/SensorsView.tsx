@@ -51,6 +51,8 @@ const EMPTY_SENSORS: SensorSuite = {
   speed_3d_ms: 0,
   baro_alt_m: 0,
   agl_height_m: 0,
+  fc_freemem_kb: 0,
+  fc_brkval_kb: 0,
 };
 
 const MAV_SENSOR_BITS: { bit: number; name: string }[] = [
@@ -143,6 +145,9 @@ export function SensorsView() {
           </span>
           <span className="px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800 text-cyan-300">
             FC CPU {s.cpu_load_pct.toFixed(1)}%
+          </span>
+          <span className="px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800 text-emerald-300">
+            FREE RAM {s.fc_freemem_kb.toFixed(1)} KB
           </span>
           <span className="px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800 text-amber-300">
             DROP {s.drop_rate_comm_pct.toFixed(2)}%
@@ -384,6 +389,30 @@ export function SensorsView() {
               {(vehicle?.battery_voltage ?? 0).toFixed(2)}V · {s.battery_current_a.toFixed(1)}A ·{" "}
               {Math.round(vehicle?.battery_remaining ?? 0)}%
             </span>
+          </div>
+          <div className="pt-2 border-t border-slate-800 space-y-1.5">
+            <div className="flex justify-between text-[11px] font-mono">
+              <span className="text-slate-400">FC CPU LOAD</span>
+              <span className="text-cyan-300">{s.cpu_load_pct.toFixed(1)}%</span>
+            </div>
+            <div className="h-2 rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
+              <div
+                className={`h-full ${
+                  s.cpu_load_pct > 80
+                    ? "bg-rose-400"
+                    : s.cpu_load_pct > 60
+                      ? "bg-amber-400"
+                      : "bg-cyan-400"
+                }`}
+                style={{ width: `${Math.min(100, s.cpu_load_pct)}%` }}
+              />
+            </div>
+            <div className="flex justify-between text-[11px] font-mono">
+              <span className="text-slate-400">FC MEMORY (MEMINFO)</span>
+              <span className="text-emerald-300">
+                FREE {s.fc_freemem_kb.toFixed(1)} KB · BRK {s.fc_brkval_kb.toFixed(1)} KB
+              </span>
+            </div>
           </div>
         </section>
 
