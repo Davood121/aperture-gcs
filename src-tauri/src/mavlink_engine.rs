@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{RwLock, broadcast, mpsc, watch};
 
-use crate::models::Waypoint;
+use crate::models::{SensorSuite, Waypoint};
 use crate::tlog_recorder::TlogRecorder;
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,6 +81,7 @@ pub struct VehicleRawState {
     pub pending_mission: Vec<Waypoint>,
     pub mission_seq: u16,
     pub mission_reached: u16,
+    pub sensors: SensorSuite,
 }
 
 impl VehicleRawState {
@@ -121,6 +122,10 @@ impl VehicleRawState {
             pending_mission: Vec::new(),
             mission_seq: 0,
             mission_reached: 0,
+            sensors: SensorSuite {
+                rc_channels: [1500; 8],
+                ..SensorSuite::default()
+            },
         }
     }
 }
@@ -489,9 +494,20 @@ async fn update_vehicle_state(
             if sys.battery_remaining >= 0 {
                 entry.battery_remaining = sys.battery_remaining as f32;
             }
+            entry.sensors.sensors_present = sys.onboard_control_sensors_present.bits();
+            entry.sensors.sensors_enabled = sys.onboard_control_sensors_enabled.bits();
+            entry.sensors.sensors_health = sys.onboard_control_sensors_health.bits();
+            entry.sensors.cpu_load_pct = sys.load as f32 / 10.0;
+            if sys.current_battery >= 0 {
+                entry.sensors.battery_current_a = sys.current_battery as f32 / 100.0;
+            }
+            entry.sensors.drop_rate_comm_pct = sys.drop_rate_comm as f32 / 100.0;
         }
         MavMessage::VFR_HUD(hud) => {
             entry.groundspeed = hud.groundspeed;
+            entry.sensors.airspeed_ms = hud.airspeed;
+            entry.sensors.climb_ms = hud.climb;
+            entry.sensors.throttle_pct = hud.throttle;
         }
         MavMessage::SERVO_OUTPUT_RAW(servo) => {
             entry.motor_outputs = [
@@ -508,16 +524,65 @@ async fn update_vehicle_state(
         MavMessage::GPS_RAW_INT(gps) => {
             entry.satellites = gps.satellites_visible;
             entry.fix_type = gps.fix_type as u8;
+            if gps.eph != u16::MAX {
+                entry.sensors.gps_hdop = gps.eph as f32 / 100.0;
+            }
+            if gps.epv != u16::MAX {
+                entry.sensors.gps_vdop = gps.epv as f32 / 100.0;
+            }
         }
         MavMessage::EKF_STATUS_REPORT(ekf) => {
             entry.ekf_healthy = ekf.velocity_variance < 1.0
                 && ekf.pos_horiz_variance < 1.0
                 && ekf.pos_vert_variance < 1.0;
+            entry.sensors.ekf_vel_var = ekf.velocity_variance;
+            entry.sensors.ekf_pos_h_var = ekf.pos_horiz_variance;
+            entry.sensors.ekf_pos_v_var = ekf.pos_vert_variance;
+            entry.sensors.ekf_compass_var = ekf.compass_variance;
         }
         MavMessage::VIBRATION(vibe) => {
             entry.vibe_x = vibe.vibration_x;
             entry.vibe_y = vibe.vibration_y;
             entry.vibe_z = vibe.vibration_z;
+            entry.sensors.vibe_clipping = [vibe.clipping_0, vibe.clipping_1, vibe.clipping_2];
+        }
+        MavMessage::RAW_IMU(imu) => {
+            entry.sensors.accel_x_mg = imu.xacc as f32;
+            entry.sensors.accel_y_mg = imu.yacc as f32;
+            entry.sensors.accel_z_mg = imu.zacc as f32;
+            entry.sensors.gyro_x_mrad = imu.xgyro as f32;
+            entry.sensors.gyro_y_mrad = imu.ygyro as f32;
+            entry.sensors.gyro_z_mrad = imu.zgyro as f32;
+            entry.sensors.mag_x_mgauss = imu.xmag as f32;
+            entry.sensors.mag_y_mgauss = imu.ymag as f32;
+            entry.sensors.mag_z_mgauss = imu.zmag as f32;
+        }
+        MavMessage::SCALED_IMU(imu) => {
+            entry.sensors.accel_x_mg = imu.xacc as f32;
+            entry.sensors.accel_y_mg = imu.yacc as f32;
+            entry.sensors.accel_z_mg = imu.zacc as f32;
+            entry.sensors.gyro_x_mrad = imu.xgyro as f32;
+            entry.sensors.gyro_y_mrad = imu.ygyro as f32;
+            entry.sensors.gyro_z_mrad = imu.zgyro as f32;
+            entry.sensors.mag_x_mgauss = imu.xmag as f32;
+            entry.sensors.mag_y_mgauss = imu.ymag as f32;
+            entry.sensors.mag_z_mgauss = imu.zmag as f32;
+        }
+        MavMessage::SCALED_PRESSURE(baro) => {
+            entry.sensors.press_abs_hpa = baro.press_abs;
+            entry.sensors.press_diff_hpa = baro.press_diff;
+            entry.sensors.baro_temp_c = baro.temperature as f32 / 100.0;
+        }
+        MavMessage::DISTANCE_SENSOR(ds) => {
+            entry.sensors.rangefinder_m = ds.current_distance as f32 / 100.0;
+        }
+        MavMessage::RANGEFINDER(rf) => {
+            entry.sensors.rangefinder_m = rf.distance;
+        }
+        MavMessage::OPTICAL_FLOW(flow) => {
+            entry.sensors.flow_x = flow.flow_comp_m_x;
+            entry.sensors.flow_y = flow.flow_comp_m_y;
+            entry.sensors.flow_quality = flow.quality;
         }
         MavMessage::STATUSTEXT(st) => {
             let text = st
@@ -549,6 +614,7 @@ async fn update_vehicle_state(
                 rc.chan7_raw,
                 rc.chan8_raw,
             ];
+            entry.sensors.rc_channels = entry.rc_channels;
         }
         MavMessage::PARAM_VALUE(pv) => {
             let name = pv

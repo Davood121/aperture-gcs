@@ -11,6 +11,7 @@ import { ConsequenceModal } from "./components/ConsequenceModal";
 import { AlertBanner } from "./components/AlertBanner";
 import { ParametersView } from "./components/ParametersView";
 import { ReplayConsoleView } from "./components/ReplayConsoleView";
+import { SensorsView } from "./components/SensorsView";
 import { SetupCalibrationView } from "./components/SetupCalibrationView";
 
 function App() {
@@ -70,6 +71,7 @@ function App() {
             <InspectionDrawer />
           </>
         )}
+        {activeTab === "sensors" && <SensorsView />}
         {activeTab === "parameters" && <ParametersView />}
         {activeTab === "replay" && <ReplayConsoleView />}
         {activeTab === "setup" && <SetupCalibrationView />}

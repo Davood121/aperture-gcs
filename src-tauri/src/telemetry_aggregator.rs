@@ -122,6 +122,7 @@ pub fn start_telemetry_aggregator(
                             vibe_z: state.vibe_z,
                             mission_seq: state.mission_seq,
                             mission_reached: state.mission_reached,
+                            sensors: state.sensors.clone(),
                         });
                     }
                     drop(map);

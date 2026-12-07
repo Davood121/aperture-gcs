@@ -4,6 +4,7 @@ import { TopRibbon } from "../components/TopRibbon";
 import { MissionRail } from "../components/MissionRail";
 import { InspectionDrawer } from "../components/InspectionDrawer";
 import { SituationMap } from "../components/SituationMap";
+import { SensorsView } from "../components/SensorsView";
 import { useGcsStore } from "../store/gcsStore";
 
 describe("Aperture GCS Commercial UI Suite", () => {
@@ -43,6 +44,36 @@ describe("Aperture GCS Commercial UI Suite", () => {
   });
 
   it("renders InspectionDrawer with PFD HUD, 6 telemetry readouts, Flight Mode selector, and Gimbal slider", () => {
+    useGcsStore.setState({
+      liveVehicles: [
+        {
+          id: 1,
+          lat: 37.6213,
+          lon: -122.379,
+          home_lat: 37.62,
+          home_lon: -122.38,
+          alt_msl: 120,
+          alt_relative: 30,
+          roll: 0,
+          pitch: 0,
+          yaw: 90,
+          groundspeed: 4,
+          battery_voltage: 24.2,
+          battery_remaining: 82,
+          satellites: 12,
+          fix_type: 6,
+          flight_mode: "GUIDED",
+          armed: true,
+          motor_outputs: [1200, 1200, 1200, 1200, 1200, 1200, 1200, 1200],
+          ekf_healthy: true,
+          vibe_x: 0.1,
+          vibe_y: 0.1,
+          vibe_z: 0.1,
+          mission_seq: 0,
+          mission_reached: 0,
+        },
+      ],
+    });
     render(<InspectionDrawer />);
     expect(screen.getByText(/PFD HUD/i)).toBeInTheDocument();
     expect(screen.getByText("ALT (REL)")).toBeInTheDocument();
@@ -83,5 +114,17 @@ describe("Aperture GCS Commercial UI Suite", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "dark" }));
     expect(useGcsStore.getState().basemapMode).toBe("dark");
+  });
+
+  it("renders SensorsView with Onboard Sensor Health Matrix, IMU, Baro, GPS/EKF, RC, and ESC cards", () => {
+    render(<SensorsView />);
+    expect(screen.getByText(/Flight Controller Live Sensor Monitor/i)).toBeInTheDocument();
+    expect(screen.getByText(/Onboard Sensor Health Matrix/i)).toBeInTheDocument();
+    expect(screen.getByText("3D Gyro")).toBeInTheDocument();
+    expect(screen.getByText("3D Accel")).toBeInTheDocument();
+    expect(screen.getByText("Barometer")).toBeInTheDocument();
+    expect(screen.getByText("Rangefinder / LiDAR")).toBeInTheDocument();
+    expect(screen.getByText(/RC Receiver Inputs/i)).toBeInTheDocument();
+    expect(screen.getByText(/ESC \/ Motor Outputs/i)).toBeInTheDocument();
   });
 });

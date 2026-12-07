@@ -14,7 +14,7 @@ import {
   type Waypoint,
 } from "../lib/ipc";
 
-export type WorkspaceTab = "tactical" | "parameters" | "replay" | "setup";
+export type WorkspaceTab = "tactical" | "sensors" | "parameters" | "replay" | "setup";
 export type MapTool = "select" | "waypoint" | "survey" | "fly_here" | "measure" | "set_gcs";
 export type BasemapMode = "hybrid" | "dark" | "satellite" | "offline" | "grid";
 
@@ -24,54 +24,12 @@ export interface TelemetryHistoryPoint {
   vibe: number;
 }
 
-export interface MockVehicleMarker {
-  id: number;
-  callsign: string;
-  role: string;
-  telemetry: VehicleTelemetry;
-}
-
-const INITIAL_MOCK_MARKERS: MockVehicleMarker[] = [
-  {
-    id: 1,
-    callsign: "APER-01",
-    role: "Scout",
-    telemetry: {
-      id: 1,
-      lat: 37.6213,
-      lon: -122.379,
-      home_lat: 37.62,
-      home_lon: -122.38,
-      alt_msl: 0,
-      alt_relative: 0,
-      roll: 0,
-      pitch: 0,
-      yaw: 0,
-      groundspeed: 0,
-      battery_voltage: 0,
-      battery_remaining: 0,
-      satellites: 0,
-      fix_type: 0,
-      flight_mode: "DISCONNECTED",
-      armed: false,
-      motor_outputs: [0, 0, 0, 0, 0, 0, 0, 0],
-      ekf_healthy: true,
-      vibe_x: 0,
-      vibe_y: 0,
-      vibe_z: 0,
-      mission_seq: 0,
-      mission_reached: 0,
-    },
-  },
-];
-
 interface GcsState {
   activeTab: WorkspaceTab;
   mapTool: MapTool;
   basemapMode: BasemapMode;
   dbVehicles: Vehicle[];
   dbLoaded: boolean;
-  mockVehicles: MockVehicleMarker[];
   liveVehicles: VehicleTelemetry[];
   missions: MissionCard[];
   selectedCardIds: string[];
@@ -147,7 +105,6 @@ export const useGcsStore = create<GcsState>((set, get) => ({
   basemapMode: "hybrid",
   dbVehicles: [],
   dbLoaded: false,
-  mockVehicles: INITIAL_MOCK_MARKERS,
   liveVehicles: [],
   missions: [],
   selectedCardIds: [],

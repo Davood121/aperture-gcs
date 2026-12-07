@@ -116,6 +116,44 @@ pub struct TelemetryAlert {
     pub timestamp: DateTime<Utc>,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct SensorSuite {
+    pub sensors_present: u32,
+    pub sensors_enabled: u32,
+    pub sensors_health: u32,
+    pub cpu_load_pct: f32,
+    pub battery_current_a: f32,
+    pub drop_rate_comm_pct: f32,
+    pub accel_x_mg: f32,
+    pub accel_y_mg: f32,
+    pub accel_z_mg: f32,
+    pub gyro_x_mrad: f32,
+    pub gyro_y_mrad: f32,
+    pub gyro_z_mrad: f32,
+    pub mag_x_mgauss: f32,
+    pub mag_y_mgauss: f32,
+    pub mag_z_mgauss: f32,
+    pub imu_temp_c: f32,
+    pub press_abs_hpa: f32,
+    pub press_diff_hpa: f32,
+    pub baro_temp_c: f32,
+    pub airspeed_ms: f32,
+    pub climb_ms: f32,
+    pub throttle_pct: u16,
+    pub gps_hdop: f32,
+    pub gps_vdop: f32,
+    pub rangefinder_m: f32,
+    pub flow_x: f32,
+    pub flow_y: f32,
+    pub flow_quality: u8,
+    pub ekf_vel_var: f32,
+    pub ekf_pos_h_var: f32,
+    pub ekf_pos_v_var: f32,
+    pub ekf_compass_var: f32,
+    pub vibe_clipping: [u32; 3],
+    pub rc_channels: [u16; 8],
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct VehicleTelemetry {
     pub id: u8,
@@ -142,6 +180,7 @@ pub struct VehicleTelemetry {
     pub vibe_z: f32,
     pub mission_seq: u16,
     pub mission_reached: u16,
+    pub sensors: SensorSuite,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

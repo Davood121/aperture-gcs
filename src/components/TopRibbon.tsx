@@ -5,6 +5,7 @@ import {
   Bell,
   Clock,
   Compass,
+  Cpu,
   Link2,
   PanelRightClose,
   PanelRightOpen,
@@ -145,6 +146,7 @@ export function TopRibbon() {
           {(
             [
               { id: "tactical", label: "Tactical", Icon: Compass },
+              { id: "sensors", label: "Sensors", Icon: Cpu },
               { id: "parameters", label: "Params", Icon: Sliders },
               { id: "replay", label: "Replay & Logs", Icon: Activity },
               { id: "setup", label: "Setup & Cal", Icon: Wrench },

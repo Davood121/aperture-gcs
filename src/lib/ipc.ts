@@ -91,6 +91,43 @@ export interface TelemetryAlert {
   timestamp: string;
 }
 
+export interface SensorSuite {
+  sensors_present: number;
+  sensors_enabled: number;
+  sensors_health: number;
+  cpu_load_pct: number;
+  battery_current_a: number;
+  drop_rate_comm_pct: number;
+  accel_x_mg: number;
+  accel_y_mg: number;
+  accel_z_mg: number;
+  gyro_x_mrad: number;
+  gyro_y_mrad: number;
+  gyro_z_mrad: number;
+  mag_x_mgauss: number;
+  mag_y_mgauss: number;
+  mag_z_mgauss: number;
+  imu_temp_c: number;
+  press_abs_hpa: number;
+  press_diff_hpa: number;
+  baro_temp_c: number;
+  airspeed_ms: number;
+  climb_ms: number;
+  throttle_pct: number;
+  gps_hdop: number;
+  gps_vdop: number;
+  rangefinder_m: number;
+  flow_x: number;
+  flow_y: number;
+  flow_quality: number;
+  ekf_vel_var: number;
+  ekf_pos_h_var: number;
+  ekf_pos_v_var: number;
+  ekf_compass_var: number;
+  vibe_clipping: [number, number, number];
+  rc_channels: [number, number, number, number, number, number, number, number];
+}
+
 export interface VehicleTelemetry {
   id: number;
   lat: number;
@@ -116,6 +153,7 @@ export interface VehicleTelemetry {
   vibe_z: number;
   mission_seq: number;
   mission_reached: number;
+  sensors?: SensorSuite;
 }
 
 export interface TelemetrySnapshot {
