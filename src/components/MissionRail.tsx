@@ -1,7 +1,32 @@
 import { useState } from "react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Grid,
+  Layers,
+  Orbit,
+  Plus,
+  Route,
+  ShieldCheck,
+} from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
-import { api, type MissionCard } from "../lib/ipc";
+import { api, type MissionCard, type Waypoint } from "../lib/ipc";
 import { useGcsStore } from "../store/gcsStore";
+
+function estimateMissionMeters(wps: Waypoint[]): number {
+  let total = 0;
+  for (let i = 1; i < wps.length; i++) {
+    const dLat = ((wps[i].lat - wps[i - 1].lat) * Math.PI) / 180;
+    const dLon = ((wps[i].lon - wps[i - 1].lon) * Math.PI) / 180;
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos((wps[i - 1].lat * Math.PI) / 180) *
+        Math.cos((wps[i].lat * Math.PI) / 180) *
+        Math.sin(dLon / 2) ** 2;
+    total += 6_371_000 * 2 * Math.asin(Math.sqrt(a));
+  }
+  return total;
+}
 
 function CompletionRing({ percent }: { percent: number }) {
   const radius = 16;
@@ -104,6 +129,11 @@ function MissionCardComponent({
             <span className="text-[10px] font-mono text-amber-300">
               {mission.waypoints.length} WPs
             </span>
+            {mission.waypoints.length >= 2 && (
+              <span className="text-[10px] font-mono text-emerald-300">
+                {Math.round(estimateMissionMeters(mission.waypoints))}m
+              </span>
+            )}
           </div>
         </div>
         <CompletionRing percent={mission.completion_percent} />
@@ -166,6 +196,9 @@ export function MissionRail() {
     connected,
     executeMissionIntent,
     setRtlPreviewActive,
+    addWaypointToActiveMission,
+    generateSurveyGridAt,
+    defaultAltitudeM,
   } = useGcsStore(
     useShallow((s) => ({
       missions: s.missions,
@@ -182,6 +215,9 @@ export function MissionRail() {
       connected: s.connected,
       executeMissionIntent: s.executeMissionIntent,
       setRtlPreviewActive: s.setRtlPreviewActive,
+      addWaypointToActiveMission: s.addWaypointToActiveMission,
+      generateSurveyGridAt: s.generateSurveyGridAt,
+      defaultAltitudeM: s.defaultAltitudeM,
     }))
   );
 
@@ -210,16 +246,71 @@ export function MissionRail() {
     }
   };
 
+  const resolveAnchorCoords = (): { lat: number; lon: number } => {
+    const live = liveVehicles.find((v) => v.lat !== 0 && v.lon !== 0);
+    if (live) return { lat: live.lat, lon: live.lon };
+    try {
+      const saved = localStorage.getItem("aperture_pinned_gcs");
+      if (saved) {
+        const p = JSON.parse(saved) as { lat?: number; lon?: number };
+        if (typeof p.lat === "number" && typeof p.lon === "number") {
+          return { lat: p.lat, lon: p.lon };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return { lat: 14.0279, lon: 80.0214 };
+  };
+
+  const handleQuickTemplate = async (kind: "box" | "grid" | "orbit") => {
+    const { lat, lon } = resolveAnchorCoords();
+    const dLat = 60 / 111_320;
+    const dLon = 60 / (111_320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
+    setStatusMsg(null);
+    if (kind === "grid") {
+      await generateSurveyGridAt(lat, lon);
+      setStatusMsg(`Generated Survey Grid @ ${defaultAltitudeM}m`);
+      return;
+    }
+    if (kind === "box") {
+      await createMission("Perimeter Box", 1);
+      const pts: [number, number][] = [
+        [lat + dLat, lon - dLon],
+        [lat + dLat, lon + dLon],
+        [lat - dLat, lon + dLon],
+        [lat - dLat, lon - dLon],
+      ];
+      for (const [pLat, pLon] of pts) {
+        await addWaypointToActiveMission(pLat, pLon);
+      }
+      setStatusMsg(`Created 4-WP Perimeter Box @ ${defaultAltitudeM}m`);
+      return;
+    }
+    await createMission("Orbit POI", 1);
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      await addWaypointToActiveMission(
+        lat + Math.sin(ang) * dLat,
+        lon + Math.cos(ang) * dLon
+      );
+    }
+    setStatusMsg(`Created 6-WP Orbit POI @ ${defaultAltitudeM}m`);
+  };
+
   return (
-    <aside className="relative w-76 shrink-0 border-r border-cyan-500/25 bg-slate-950/85 backdrop-blur-md flex flex-col z-10 shadow-[0_0_10px_rgba(0,255,255,0.15)]">
+    <aside className="relative w-80 shrink-0 border-r border-cyan-500/25 bg-gradient-to-b from-[#060c18] to-[#040811] backdrop-blur-md flex flex-col z-10 shadow-[0_0_16px_rgba(0,255,255,0.12)]">
       <div className="px-4 py-3 border-b border-slate-800/80 flex items-center justify-between">
-        <div>
-          <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-300">
-            Mission Rail
-          </h2>
-          <p className="text-[11px] text-slate-500 mt-0.5">
-            {missions.length} taskings · {selectedCardIds.length} selected
-          </p>
+        <div className="flex items-center gap-2">
+          <Layers className="w-4 h-4 text-cyan-400" />
+          <div>
+            <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-200">
+              Mission Rail
+            </h2>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              {missions.length} taskings · {selectedCardIds.length} selected
+            </p>
+          </div>
         </div>
         {selectedCardIds.length > 0 ? (
           <button
@@ -281,10 +372,81 @@ export function MissionRail() {
         );
       })()}
 
+      {/* Pre-Flight Readiness Checklist */}
+      {(() => {
+        const primary = liveVehicles[0];
+        const checks = [
+          { label: "Telemetry Link", ok: connected && liveVehicles.length > 0 },
+          { label: "3D GPS Fix", ok: Boolean(primary && primary.fix_type >= 3) },
+          { label: "Battery > 25%", ok: Boolean(primary && primary.battery_remaining > 25) },
+          { label: "EKF Healthy", ok: Boolean(primary && primary.ekf_healthy) },
+        ];
+        return (
+          <div className="mx-3 mt-2.5 rounded-xl bg-slate-900/65 border border-slate-800/90 p-2.5">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-300 flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-cyan-400" />
+                Pre-Flight Checks
+              </span>
+              <span className="text-[9px] font-mono text-slate-400">
+                {checks.filter((c) => c.ok).length}/{checks.length} PASS
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              {checks.map((c) => (
+                <div
+                  key={c.label}
+                  className={`flex items-center gap-1.5 px-2 py-1 rounded-md border text-[10px] font-mono ${
+                    c.ok
+                      ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-200"
+                      : "bg-slate-950/70 border-slate-800 text-slate-400"
+                  }`}
+                >
+                  {c.ok ? (
+                    <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-3 h-3 text-amber-400/70 shrink-0" />
+                  )}
+                  <span className="truncate">{c.label}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
+
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
         {missions.length === 0 && (
-          <div className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
-            Create a Mission Card or use <span className="text-cyan-300">Draw Mission</span> on the map.
+          <div className="rounded-xl border border-dashed border-cyan-500/25 bg-slate-900/40 p-3.5 space-y-3">
+            <p className="text-center text-xs text-slate-400">
+              Create a Mission Card, use <span className="text-cyan-300">Draw Mission</span>, or launch a quick template:
+            </p>
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleQuickTemplate("box")}
+                className="flex flex-col items-center gap-1 py-2 px-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-cyan-500/25 text-[10px] font-semibold text-cyan-200 cursor-pointer"
+              >
+                <Route className="w-3.5 h-3.5 text-cyan-400" />
+                Box Recon
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleQuickTemplate("grid")}
+                className="flex flex-col items-center gap-1 py-2 px-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-cyan-500/25 text-[10px] font-semibold text-cyan-200 cursor-pointer"
+              >
+                <Grid className="w-3.5 h-3.5 text-emerald-400" />
+                Grid Survey
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleQuickTemplate("orbit")}
+                className="flex flex-col items-center gap-1 py-2 px-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-cyan-500/25 text-[10px] font-semibold text-cyan-200 cursor-pointer"
+              >
+                <Orbit className="w-3.5 h-3.5 text-amber-400" />
+                Orbit POI
+              </button>
+            </div>
           </div>
         )}
         {missions.map((mission) => {
@@ -405,9 +567,10 @@ export function MissionRail() {
         <button
           type="button"
           onClick={() => setShowCreator(!showCreator)}
-          className="w-full py-2.5 px-3 rounded-lg text-xs font-semibold tracking-wide bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/35 transition-colors cursor-pointer"
+          className="w-full py-2.5 px-3 rounded-lg text-xs font-semibold tracking-wide bg-gradient-to-r from-cyan-500/20 to-sky-500/20 hover:from-cyan-500/30 hover:to-sky-500/30 text-cyan-200 border border-cyan-500/40 flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-[0_0_12px_rgba(34,211,238,0.14)]"
         >
-          {showCreator ? "Close Creator" : "+ Create Mission"}
+          <Plus className="w-3.5 h-3.5" />
+          {showCreator ? "Close Creator" : "Create Mission"}
         </button>
       </div>
     </aside>

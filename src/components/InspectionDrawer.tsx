@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Camera, Cpu, Gauge, Video, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../lib/ipc";
 import { useGcsStore, type TelemetryHistoryPoint } from "../store/gcsStore";
@@ -20,12 +21,13 @@ export function PfdHud({
   const pitchOffset = pitch * 2;
 
   return (
-    <div className="rounded-xl bg-slate-900/80 backdrop-blur-md border border-cyan-500/30 p-3 shadow-[0_0_10px_rgba(0,255,255,0.2)]">
-      <div className="flex items-center justify-between mb-2">
-        <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cyan-300">
-          Primary Flight Display
+    <div className="rounded-xl bg-slate-900/85 backdrop-blur-md border border-cyan-500/30 p-3 shadow-[0_0_12px_rgba(0,255,255,0.16)]">
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-cyan-300 flex items-center gap-1.5 whitespace-nowrap">
+          <Gauge className="w-3.5 h-3.5 text-cyan-400" />
+          PFD HUD
         </span>
-        <span className="text-[10px] font-mono text-cyan-200">
+        <span className="text-[10px] font-mono text-cyan-200 whitespace-nowrap">
           HDG {Math.round(yaw)}° · R {roll.toFixed(1)}° · P {pitch.toFixed(1)}°
         </span>
       </div>
@@ -78,6 +80,33 @@ export function PfdHud({
             <line x1="-18" y1="10" x2="18" y2="10" stroke="#94a3b8" strokeWidth="1" />
             <line x1="-28" y1="20" x2="28" y2="20" stroke="#94a3b8" strokeWidth="1" />
           </g>
+
+          <path
+            d="M84 28 A 42 42 0 0 1 156 28"
+            fill="none"
+            stroke="rgba(56,189,248,0.45)"
+            strokeWidth="1.2"
+          />
+          <polygon points="120,16 116,22 124,22" fill="#38bdf8" />
+          <rect
+            x="98"
+            y="4"
+            width="44"
+            height="14"
+            rx="3"
+            fill="rgba(2,6,23,0.85)"
+            stroke="rgba(34,211,238,0.4)"
+          />
+          <text
+            x="120"
+            y="14"
+            textAnchor="middle"
+            fill="#67e8f9"
+            fontSize="8.5"
+            fontFamily="monospace"
+          >
+            {String(((Math.round(yaw) % 360) + 360) % 360).padStart(3, "0")}°
+          </text>
 
           <path
             d="M96 70 H112 L116 75 M144 70 H128 L124 75"
@@ -290,6 +319,8 @@ export function InspectionDrawer() {
 
   const [cmdError, setCmdError] = useState<string | null>(null);
   const [cameraFeedOn, setCameraFeedOn] = useState(false);
+  const [gimbalPitch, setGimbalPitch] = useState(-30);
+  const [selectedMode, setSelectedMode] = useState("GUIDED");
 
   const live =
     liveVehicles.find((v) => v.id === selectedVehicleId) ?? liveVehicles[0];
@@ -363,9 +394,10 @@ export function InspectionDrawer() {
         <button
           type="button"
           onClick={() => setDrawerOpen(false)}
-          className="text-xs text-slate-400 hover:text-slate-100 px-2 py-1 rounded bg-slate-900 border border-slate-800 cursor-pointer"
+          aria-label="Close Inspector"
+          className="text-xs text-slate-400 hover:text-slate-100 p-1.5 rounded bg-slate-900 border border-slate-800 cursor-pointer"
         >
-          ✕
+          <X className="w-3.5 h-3.5" />
         </button>
       </div>
 
@@ -383,12 +415,13 @@ export function InspectionDrawer() {
             }
           })
         }
-        className={`w-full py-1.5 px-3 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+        className={`w-full py-1.5 px-3 rounded-lg text-xs font-semibold border flex items-center justify-center gap-2 transition-colors cursor-pointer ${
           cameraFeedOn
             ? "bg-emerald-500/20 text-emerald-200 border-emerald-500/45"
-            : "bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700"
+            : "bg-slate-900 hover:bg-slate-800 text-slate-200 border-cyan-500/25"
         }`}
       >
+        <Video className="w-3.5 h-3.5 text-cyan-400" />
         Camera Feed (Split View): {cameraFeedOn ? "ON (UDP 5600)" : "OFF"}
       </button>
 
@@ -482,6 +515,53 @@ export function InspectionDrawer() {
         >
           RTL
         </button>
+      </div>
+
+      {/* Flight Mode Selector + Payload / Gimbal Strip */}
+      <div className="rounded-xl bg-slate-900/75 border border-slate-800/90 p-2.5 space-y-2">
+        <div className="flex items-center gap-1.5">
+          <select
+            aria-label="Flight Mode"
+            value={selectedMode}
+            onChange={(e) => setSelectedMode(e.target.value)}
+            className="flex-1 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-[11px] font-mono text-cyan-200 focus:outline-none focus:border-cyan-500"
+          >
+            {["GUIDED", "AUTO", "LOITER", "ALT_HOLD", "STABILIZE", "RTL", "LAND"].map(
+              (m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              )
+            )}
+          </select>
+          <button
+            type="button"
+            onClick={() => void runCmd(() => api.setFlightMode(sysId, selectedMode))}
+            className="px-2.5 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/35 text-[10px] font-semibold cursor-pointer"
+          >
+            Set Mode
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
+          <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400 whitespace-nowrap">
+            <Camera className="w-3 h-3 text-cyan-400" />
+            GIMBAL {gimbalPitch}°
+          </div>
+          <input
+            type="range"
+            aria-label="Gimbal Pitch"
+            min={-90}
+            max={15}
+            value={gimbalPitch}
+            onChange={(e) => setGimbalPitch(Number(e.target.value))}
+            className="flex-1 accent-cyan-400 cursor-pointer"
+          />
+          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/25 flex items-center gap-1 whitespace-nowrap">
+            <Cpu className="w-3 h-3" />
+            YOLOv8
+          </span>
+        </div>
       </div>
 
       {cmdError && (
