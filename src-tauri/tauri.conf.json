@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' customprotocol: tauri: http://map.localhost https:; img-src 'self' asset: data: blob: http://map.localhost https:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ipc: http://ipc.localhost http://map.localhost https://nominatim.openstreetmap.org https://server.arcgisonline.com https://services.arcgisonline.com https://ipwho.is"
+      "csp": "default-src 'self' customprotocol: tauri: http://map.localhost https:; img-src 'self' asset: http://asset.localhost data: blob: http://map.localhost https:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ipc: http://ipc.localhost http://map.localhost https://nominatim.openstreetmap.org https://server.arcgisonline.com https://services.arcgisonline.com https://ipwho.is"
     }
   },
   "bundle": {
