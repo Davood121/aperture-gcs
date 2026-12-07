@@ -291,7 +291,6 @@ function plainModeLabel(rawMode: string): string {
 export function InspectionDrawer() {
   const {
     liveVehicles,
-    mockVehicles,
     missions,
     activeMissionId,
     selectedVehicleId,
@@ -304,7 +303,6 @@ export function InspectionDrawer() {
   } = useGcsStore(
     useShallow((s) => ({
       liveVehicles: s.liveVehicles,
-      mockVehicles: s.mockVehicles,
       missions: s.missions,
       activeMissionId: s.activeMissionId,
       selectedVehicleId: s.selectedVehicleId,
@@ -324,10 +322,17 @@ export function InspectionDrawer() {
 
   const live =
     liveVehicles.find((v) => v.id === selectedVehicleId) ?? liveVehicles[0];
-  const fallback = mockVehicles[0]?.telemetry;
-  const telemetry = live ?? fallback;
-
-  if (!drawerOpen || !telemetry) return null;
+  if (!drawerOpen || !live) {
+    return (
+      <aside className="w-90 shrink-0 border-l border-cyan-500/20 bg-slate-950/75 backdrop-blur-xl p-4 flex flex-col items-center justify-center gap-3 z-20">
+        <div className="text-center">
+          <div className="text-sm font-semibold text-slate-200">No live vehicle telemetry</div>
+          <div className="mt-1 text-[11px] font-mono text-slate-500">Connect a MAVLink link to inspect the aircraft</div>
+        </div>
+      </aside>
+    );
+  }
+  const telemetry = live;
 
   const sysId = telemetry.id;
   const history: TelemetryHistoryPoint[] = telemetryHistory[sysId] ?? [];
@@ -352,10 +357,13 @@ export function InspectionDrawer() {
             telemetry.home_lon
           )
         : 0;
-  const vertSpeed =
+  const vertSpeed = telemetry.sensors?.climb_ms ?? (
     history.length >= 2
       ? (history[history.length - 1].alt - history[history.length - 2].alt) * 5
-      : 0;
+      : 0
+  );
+  const speed3d = telemetry.sensors?.speed_3d_ms ?? telemetry.groundspeed;
+  const aglHeight = telemetry.sensors?.agl_height_m ?? telemetry.alt_relative;
   const headingDeg = ((Math.round(telemetry.yaw) % 360) + 360) % 360;
 
   const runCmd = async (fn: () => Promise<void>) => {
@@ -438,15 +446,15 @@ export function InspectionDrawer() {
       {/* Tactical HUD Readout Grid (6 parameters) */}
       <div className="grid grid-cols-3 gap-1.5">
         <div className="rounded-lg bg-slate-900/80 border border-cyan-500/25 px-2.5 py-1.5 shadow-[0_0_10px_rgba(0,255,255,0.1)]">
-          <div className="text-[9px] uppercase tracking-wider text-slate-400">ALT (REL)</div>
+          <div className="text-[9px] uppercase tracking-wider text-slate-400">ALT / AGL</div>
           <div className="text-xs font-mono font-bold text-cyan-300 mt-0.5">
-            {telemetry.alt_relative.toFixed(1)} m
+            {telemetry.alt_relative.toFixed(1)}m / {aglHeight.toFixed(1)}m
           </div>
         </div>
         <div className="rounded-lg bg-slate-900/80 border border-cyan-500/25 px-2.5 py-1.5 shadow-[0_0_10px_rgba(0,255,255,0.1)]">
-          <div className="text-[9px] uppercase tracking-wider text-slate-400">GND SPD</div>
+          <div className="text-[9px] uppercase tracking-wider text-slate-400">SPD / 3D</div>
           <div className="text-xs font-mono font-bold text-emerald-300 mt-0.5">
-            {telemetry.groundspeed.toFixed(1)} m/s
+            {telemetry.groundspeed.toFixed(1)} / {speed3d.toFixed(1)} m/s
           </div>
         </div>
         <div className="rounded-lg bg-slate-900/80 border border-cyan-500/25 px-2.5 py-1.5 shadow-[0_0_10px_rgba(0,255,255,0.1)]">

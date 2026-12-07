@@ -48,6 +48,9 @@ const EMPTY_SENSORS: SensorSuite = {
   ekf_compass_var: 0,
   vibe_clipping: [0, 0, 0],
   rc_channels: [1500, 1500, 1000, 1500, 1000, 1000, 1000, 1000],
+  speed_3d_ms: 0,
+  baro_alt_m: 0,
+  agl_height_m: 0,
 };
 
 const MAV_SENSOR_BITS: { bit: number; name: string }[] = [
@@ -331,9 +334,10 @@ export function SensorsView() {
             </div>
           </div>
           <div className="flex items-center justify-between pt-1 text-[11px] font-mono">
-            <span className="text-slate-400">ALT MSL / REL</span>
+            <span className="text-slate-400">3D SPD / BARO / AGL</span>
             <span className="text-cyan-200">
-              {(vehicle?.alt_msl ?? 0).toFixed(1)}m / {(vehicle?.alt_relative ?? 0).toFixed(1)}m
+              {s.speed_3d_ms.toFixed(1)}m/s · {s.baro_alt_m.toFixed(1)}m · AGL{" "}
+              {s.agl_height_m.toFixed(1)}m
             </span>
           </div>
         </section>

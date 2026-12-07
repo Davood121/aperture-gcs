@@ -991,7 +991,7 @@ export function SituationMap() {
             <path d="M12 2L19 20L12 16L5 20L12 2Z" fill="#22d3ee"/>
           </svg>
         </div>
-        <span class="mt-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-950/95 text-cyan-200 border border-slate-700/80">${vehicle.callsign}</span>
+        <span class="mt-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-950/95 text-cyan-200 border border-slate-700/80">${vehicle.callsign} · ${vehicle.telemetry.alt_relative.toFixed(1)}m · ${vehicle.telemetry.groundspeed.toFixed(1)}m/s</span>
       `;
     });
 
@@ -1502,6 +1502,19 @@ export function SituationMap() {
                   (±{Math.round(gcsLocation.accuracyM)}m)
                 </span>
               )}
+            </span>
+          )}
+          {activeVehicle && (
+            <span className="text-cyan-200">
+              DRONE: ALT{" "}
+              <span className="text-cyan-300">
+                {activeVehicle.alt_relative.toFixed(1)}m
+              </span>{" "}
+              (AGL {(activeVehicle.sensors?.agl_height_m ?? activeVehicle.alt_relative).toFixed(1)}m) · SPD{" "}
+              <span className="text-emerald-300">
+                {activeVehicle.groundspeed.toFixed(1)}m/s (
+                {(activeVehicle.groundspeed * 3.6).toFixed(0)}km/h)
+              </span>
             </span>
           )}
           {gcsDroneDistM !== null && gcsDroneBrg !== null && (

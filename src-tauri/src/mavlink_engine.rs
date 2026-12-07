@@ -480,6 +480,19 @@ async fn update_vehicle_state(
             }
             entry.alt_msl = pos.alt as f32 / 1000.0;
             entry.alt_relative = pos.relative_alt as f32 / 1000.0;
+
+            let vx = pos.vx as f32 / 100.0;
+            let vy = pos.vy as f32 / 100.0;
+            let vz = pos.vz as f32 / 100.0;
+            let (horiz, total_3d, climb) = compute_kinematic_speeds(vx, vy, vz);
+            if horiz > 0.0 || entry.groundspeed == 0.0 {
+                entry.groundspeed = horiz;
+            }
+            entry.sensors.speed_3d_ms = total_3d;
+            entry.sensors.climb_ms = climb;
+            if entry.sensors.rangefinder_m <= 0.05 {
+                entry.sensors.agl_height_m = entry.alt_relative;
+            }
         }
         MavMessage::HOME_POSITION(home) => {
             if home.latitude != 0 || home.longitude != 0 {
@@ -504,9 +517,13 @@ async fn update_vehicle_state(
             entry.sensors.drop_rate_comm_pct = sys.drop_rate_comm as f32 / 100.0;
         }
         MavMessage::VFR_HUD(hud) => {
-            entry.groundspeed = hud.groundspeed;
+            if hud.groundspeed > 0.0 {
+                entry.groundspeed = hud.groundspeed;
+            }
             entry.sensors.airspeed_ms = hud.airspeed;
-            entry.sensors.climb_ms = hud.climb;
+            if hud.climb != 0.0 {
+                entry.sensors.climb_ms = hud.climb;
+            }
             entry.sensors.throttle_pct = hud.throttle;
         }
         MavMessage::SERVO_OUTPUT_RAW(servo) => {
@@ -572,12 +589,20 @@ async fn update_vehicle_state(
             entry.sensors.press_abs_hpa = baro.press_abs;
             entry.sensors.press_diff_hpa = baro.press_diff;
             entry.sensors.baro_temp_c = baro.temperature as f32 / 100.0;
+            entry.sensors.baro_alt_m = pressure_hpa_to_alt_m(baro.press_abs);
         }
         MavMessage::DISTANCE_SENSOR(ds) => {
-            entry.sensors.rangefinder_m = ds.current_distance as f32 / 100.0;
+            let dist_m = ds.current_distance as f32 / 100.0;
+            entry.sensors.rangefinder_m = dist_m;
+            if dist_m > 0.05 && dist_m < 60.0 {
+                entry.sensors.agl_height_m = dist_m;
+            }
         }
         MavMessage::RANGEFINDER(rf) => {
             entry.sensors.rangefinder_m = rf.distance;
+            if rf.distance > 0.05 && rf.distance < 60.0 {
+                entry.sensors.agl_height_m = rf.distance;
+            }
         }
         MavMessage::OPTICAL_FLOW(flow) => {
             entry.sensors.flow_x = flow.flow_comp_m_x;
@@ -1263,4 +1288,40 @@ fn copter_mode_name(custom_mode: u32) -> String {
         _ => "CUSTOM",
     }
     .to_string()
+}
+
+/// Computes (horizontal_speed_ms, speed_3d_ms, climb_rate_ms) from NED velocities (m/s).
+pub fn compute_kinematic_speeds(vx: f32, vy: f32, vz: f32) -> (f32, f32, f32) {
+    let horiz = (vx * vx + vy * vy).sqrt();
+    let total_3d = (vx * vx + vy * vy + vz * vz).sqrt();
+    let climb = -vz;
+    (horiz, total_3d, climb)
+}
+
+/// ISA standard atmosphere hypsometric conversion from absolute pressure (hPa) to altitude (m).
+pub fn pressure_hpa_to_alt_m(press_hpa: f32) -> f32 {
+    if press_hpa <= 0.0 {
+        return 0.0;
+    }
+    44_330.0 * (1.0 - (press_hpa / 1013.25).powf(0.190_294_95))
+}
+
+#[cfg(test)]
+mod kinematics_tests {
+    use super::*;
+
+    #[test]
+    fn kinematic_speeds_3d_and_climb() {
+        let (h, s3d, climb) = compute_kinematic_speeds(3.0, 4.0, -12.0);
+        assert!((h - 5.0).abs() < 1e-4);
+        assert!((s3d - 13.0).abs() < 1e-4);
+        assert!((climb - 12.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn baro_hypsometric_altitude_matches_isa() {
+        assert!(pressure_hpa_to_alt_m(1013.25).abs() < 0.01);
+        let alt_1km = pressure_hpa_to_alt_m(898.75);
+        assert!((alt_1km - 1000.0).abs() < 5.0, "expected ~1000m, got {alt_1km}");
+    }
 }

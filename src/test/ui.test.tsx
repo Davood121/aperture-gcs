@@ -77,8 +77,8 @@ describe("Aperture GCS Commercial UI Suite", () => {
     });
     render(<InspectionDrawer />);
     expect(screen.getByText(/PFD HUD/i)).toBeInTheDocument();
-    expect(screen.getByText("ALT (REL)")).toBeInTheDocument();
-    expect(screen.getByText("GND SPD")).toBeInTheDocument();
+    expect(screen.getByText("ALT / AGL")).toBeInTheDocument();
+    expect(screen.getByText("SPD / 3D")).toBeInTheDocument();
     expect(screen.getByText("DIST WP")).toBeInTheDocument();
     expect(screen.getByText("V/S")).toBeInTheDocument();
     expect(screen.getByText("HEADING")).toBeInTheDocument();

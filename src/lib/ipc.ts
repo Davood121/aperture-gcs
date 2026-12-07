@@ -126,6 +126,9 @@ export interface SensorSuite {
   ekf_compass_var: number;
   vibe_clipping: [number, number, number];
   rc_channels: [number, number, number, number, number, number, number, number];
+  speed_3d_ms: number;
+  baro_alt_m: number;
+  agl_height_m: number;
 }
 
 export interface VehicleTelemetry {

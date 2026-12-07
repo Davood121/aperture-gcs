@@ -152,6 +152,9 @@ pub struct SensorSuite {
     pub ekf_compass_var: f32,
     pub vibe_clipping: [u32; 3],
     pub rc_channels: [u16; 8],
+    pub speed_3d_ms: f32,
+    pub baro_alt_m: f32,
+    pub agl_height_m: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
