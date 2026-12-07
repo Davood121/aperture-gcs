@@ -44,6 +44,14 @@ describe("Aperture GCS Commercial UI Suite", () => {
     expect(screen.getByRole("button", { name: /Orbit POI/i })).toBeInTheDocument();
   });
 
+  it("shows Speed & Altitude panel in the Inspector even when no drone is connected", () => {
+    render(<InspectionDrawer />);
+    expect(screen.getByText(/Speed & Altitude/i)).toBeInTheDocument();
+    expect(screen.getByText("Height (REL)")).toBeInTheDocument();
+    expect(screen.getByText("Ground Speed")).toBeInTheDocument();
+    expect(screen.getByText("NO LINK")).toBeInTheDocument();
+  });
+
   it("renders InspectionDrawer with PFD HUD, 6 telemetry readouts, Flight Mode selector, and Gimbal slider", () => {
     useGcsStore.setState({
       liveVehicles: [

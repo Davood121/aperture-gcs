@@ -1,9 +1,37 @@
 import { useState } from "react";
 import { Camera, Cpu, Gauge, Video, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
-import { api } from "../lib/ipc";
+import { api, type VehicleTelemetry } from "../lib/ipc";
 import { useGcsStore, type TelemetryHistoryPoint } from "../store/gcsStore";
 import { VideoViewport } from "./VideoViewport";
+
+// Shown when no drone is connected so all readouts stay visible (zeros, not fake data).
+const OFFLINE_TELEMETRY: VehicleTelemetry = {
+  id: 1,
+  lat: 0,
+  lon: 0,
+  home_lat: 0,
+  home_lon: 0,
+  alt_msl: 0,
+  alt_relative: 0,
+  roll: 0,
+  pitch: 0,
+  yaw: 0,
+  groundspeed: 0,
+  battery_voltage: 0,
+  battery_remaining: 0,
+  satellites: 0,
+  fix_type: 0,
+  flight_mode: "DISCONNECTED",
+  armed: false,
+  motor_outputs: [0, 0, 0, 0, 0, 0, 0, 0],
+  ekf_healthy: false,
+  vibe_x: 0,
+  vibe_y: 0,
+  vibe_z: 0,
+  mission_seq: 0,
+  mission_reached: 0,
+};
 
 export function PfdHud({
   roll,
@@ -322,17 +350,11 @@ export function InspectionDrawer() {
 
   const live =
     liveVehicles.find((v) => v.id === selectedVehicleId) ?? liveVehicles[0];
-  if (!drawerOpen || !live) {
-    return (
-      <aside className="w-90 shrink-0 border-l border-cyan-500/20 bg-slate-950/75 backdrop-blur-xl p-4 flex flex-col items-center justify-center gap-3 z-20">
-        <div className="text-center">
-          <div className="text-sm font-semibold text-slate-200">No live vehicle telemetry</div>
-          <div className="mt-1 text-[11px] font-mono text-slate-500">Connect a MAVLink link to inspect the aircraft</div>
-        </div>
-      </aside>
-    );
-  }
-  const telemetry = live;
+  if (!drawerOpen) return null;
+  const telemetry: VehicleTelemetry = live ?? {
+    ...OFFLINE_TELEMETRY,
+    id: selectedVehicleId,
+  };
 
   const sysId = telemetry.id;
   const history: TelemetryHistoryPoint[] = telemetryHistory[sysId] ?? [];
@@ -383,6 +405,11 @@ export function InspectionDrawer() {
             <span className="text-sm font-semibold text-slate-100">
               {live ? `SYSID ${sysId}` : "APER-01 (OFFLINE)"}
             </span>
+            {!live && (
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border bg-slate-800 text-slate-300 border-slate-600">
+                NO LINK
+              </span>
+            )}
             {telemetry.armed && (
               <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border bg-rose-500/15 text-rose-300 border-rose-500/35">
                 ARMED
@@ -442,6 +469,47 @@ export function InspectionDrawer() {
         altRel={telemetry.alt_relative}
         groundspeed={telemetry.groundspeed}
       />
+
+      {/* Speed & Altitude Panel (real kinematic math from MAVLink) */}
+      <div className="rounded-xl bg-slate-900/85 border border-cyan-500/30 p-3 shadow-[0_0_12px_rgba(0,255,255,0.14)]">
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-cyan-300">
+            Speed &amp; Altitude
+          </span>
+          <span className="text-[9px] font-mono text-slate-500">
+            {live ? "LIVE MAVLINK" : "WAITING FOR DRONE"}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="rounded-lg bg-slate-950/80 border border-slate-800 p-2">
+            <div className="text-[9px] uppercase text-slate-400">Height (REL)</div>
+            <div className="text-xl font-mono font-bold text-cyan-300 leading-tight">
+              {telemetry.alt_relative.toFixed(1)}
+              <span className="text-xs text-slate-400 ml-1">m</span>
+            </div>
+            <div className="text-[10px] font-mono text-slate-400">
+              AGL {aglHeight.toFixed(1)}m · MSL {telemetry.alt_msl.toFixed(1)}m
+            </div>
+          </div>
+          <div className="rounded-lg bg-slate-950/80 border border-slate-800 p-2">
+            <div className="text-[9px] uppercase text-slate-400">Ground Speed</div>
+            <div className="text-xl font-mono font-bold text-emerald-300 leading-tight">
+              {telemetry.groundspeed.toFixed(1)}
+              <span className="text-xs text-slate-400 ml-1">m/s</span>
+            </div>
+            <div className="text-[10px] font-mono text-slate-400">
+              {(telemetry.groundspeed * 3.6).toFixed(1)} km/h · 3D {speed3d.toFixed(1)} m/s
+            </div>
+          </div>
+        </div>
+        <div className="mt-2 flex items-center justify-between text-[10px] font-mono">
+          <span className="text-slate-400">CLIMB RATE</span>
+          <span className={vertSpeed >= 0 ? "text-sky-300" : "text-amber-300"}>
+            {vertSpeed >= 0 ? "▲ +" : "▼ "}
+            {vertSpeed.toFixed(2)} m/s
+          </span>
+        </div>
+      </div>
 
       {/* Tactical HUD Readout Grid (6 parameters) */}
       <div className="grid grid-cols-3 gap-1.5">
