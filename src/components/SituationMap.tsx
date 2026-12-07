@@ -429,6 +429,7 @@ export function SituationMap() {
   const [measurePoints, setMeasurePoints] = useState<[number, number][]>([]);
   const [flyFeedback, setFlyFeedback] = useState<string | null>(null);
   const [mapLoaded, setMapLoaded] = useState(false);
+  const [mapError, setMapError] = useState<string | null>(null);
   const [followGcs, setFollowGcs] = useState(false);
   const [followDroneMe, setFollowDroneMe] = useState(false);
   const [isGcsPinned, setIsGcsPinned] = useState(false);
@@ -708,6 +709,12 @@ export function SituationMap() {
     });
     map.on("mouseout", () => {
       setCursorCoords(null);
+    });
+    map.on("error", (event) => {
+      const message = String(event.error?.message ?? "");
+      if (message.includes("map.localhost") || message.includes("mbtiles")) {
+        setMapError("Offline map unavailable or tile missing");
+      }
     });
 
     mapRef.current = map;
@@ -1227,6 +1234,12 @@ export function SituationMap() {
               Initializing tactical map
             </span>
           </div>
+        </div>
+      )}
+
+      {mapError && (
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 rounded-lg border border-amber-500/40 bg-slate-950/95 px-3 py-2 text-[11px] font-mono text-amber-200 shadow-xl">
+          {mapError}
         </div>
       )}
 

@@ -1,10 +1,9 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import "./App.css";
 import { events } from "./lib/ipc";
 import { useGcsStore } from "./store/gcsStore";
 import { TopRibbon } from "./components/TopRibbon";
 import { MissionRail } from "./components/MissionRail";
-import { SituationMap } from "./components/SituationMap";
 import { InspectionDrawer } from "./components/InspectionDrawer";
 import { ConnectionModal } from "./components/ConnectionModal";
 import { ConsequenceModal } from "./components/ConsequenceModal";
@@ -13,6 +12,12 @@ import { ParametersView } from "./components/ParametersView";
 import { ReplayConsoleView } from "./components/ReplayConsoleView";
 import { SensorsView } from "./components/SensorsView";
 import { SetupCalibrationView } from "./components/SetupCalibrationView";
+
+const SituationMap = lazy(() =>
+  import("./components/SituationMap").then((module) => ({
+    default: module.SituationMap,
+  }))
+);
 
 function App() {
   const activeTab = useGcsStore((s) => s.activeTab);
@@ -67,7 +72,17 @@ function App() {
         {activeTab === "tactical" && (
           <>
             <MissionRail />
-            <SituationMap />
+            <Suspense
+              fallback={
+                <div className="relative flex-1 min-w-0 h-full flex items-center justify-center bg-[#080f1c]">
+                  <div className="text-[11px] font-mono text-cyan-300 tracking-[0.16em] uppercase">
+                    Loading tactical map
+                  </div>
+                </div>
+              }
+            >
+              <SituationMap />
+            </Suspense>
             <InspectionDrawer />
           </>
         )}

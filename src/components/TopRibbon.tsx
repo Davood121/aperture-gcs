@@ -51,6 +51,8 @@ export function TopRibbon() {
     linkQuality,
     activeAlerts,
     connected,
+    connectionStatus,
+    connectionError,
     connectionLabel,
     drawerOpen,
     emconActive,
@@ -67,6 +69,8 @@ export function TopRibbon() {
       linkQuality: s.linkQuality,
       activeAlerts: s.activeAlerts,
       connected: s.connected,
+      connectionStatus: s.connectionStatus,
+      connectionError: s.connectionError,
       connectionLabel: s.connectionLabel,
       drawerOpen: s.drawerOpen,
       emconActive: s.emconActive,
@@ -206,13 +210,24 @@ export function TopRibbon() {
       <div className="flex items-center gap-1.5 shrink-0">
         <span
           className={`px-2 py-1 rounded-md text-[11px] font-mono font-semibold border flex items-center gap-1.5 whitespace-nowrap ${
-            linkQuality > 0
+            connectionStatus === "connected" && linkQuality > 0
               ? "bg-emerald-500/15 text-emerald-200 border-emerald-400/50 shadow-[0_0_10px_rgba(16,185,129,0.22)]"
-              : "bg-rose-500/15 text-rose-200 border-rose-400/40"
+              : connectionStatus === "connecting"
+                ? "bg-amber-500/15 text-amber-200 border-amber-400/40"
+                : connectionStatus === "timed_out"
+                  ? "bg-rose-500/15 text-rose-200 border-rose-400/40"
+                  : "bg-slate-800/80 text-slate-400 border-slate-700"
           }`}
+          title={connectionError ?? connectionStatus.replace("_", " ").toUpperCase()}
         >
           <Radio className="w-3.5 h-3.5" />
-          LINK {Math.round(linkQuality)} Hz
+          {connectionStatus === "connecting"
+            ? "LINK CONNECTING"
+            : connectionStatus === "timed_out"
+              ? "LINK TIMED OUT"
+              : connectionStatus === "connected"
+                ? `LINK ${Math.round(linkQuality)} Hz`
+                : "LINK OFFLINE"}
         </span>
         <span className="px-2 py-1 rounded-md text-[11px] font-mono font-semibold bg-cyan-500/15 text-cyan-200 border border-cyan-400/40 flex items-center gap-1.5 whitespace-nowrap">
           <Satellite className="w-3.5 h-3.5" />

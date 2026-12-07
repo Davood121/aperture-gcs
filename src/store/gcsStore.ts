@@ -17,6 +17,7 @@ import {
 export type WorkspaceTab = "tactical" | "sensors" | "parameters" | "replay" | "setup";
 export type MapTool = "select" | "waypoint" | "survey" | "fly_here" | "measure" | "set_gcs" | "geofence";
 export type BasemapMode = "hybrid" | "dark" | "satellite" | "offline" | "grid";
+export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "timed_out";
 
 export interface TelemetryHistoryPoint {
   alt: number;
@@ -39,6 +40,8 @@ interface GcsState {
   connectionModalOpen: boolean;
   activeConnections: string[];
   connected: boolean;
+  connectionStatus: ConnectionStatus;
+  connectionError: string | null;
   connectionLabel: string;
   linkQuality: number;
   activeAlerts: TelemetryAlert[];
@@ -121,6 +124,8 @@ export const useGcsStore = create<GcsState>((set, get) => ({
   connectionModalOpen: false,
   activeConnections: [],
   connected: false,
+  connectionStatus: "disconnected",
+  connectionError: null,
   connectionLabel: "OFFLINE",
   linkQuality: 0,
   activeAlerts: [],
@@ -182,18 +187,27 @@ export const useGcsStore = create<GcsState>((set, get) => ({
   setConnectionModalOpen: (open) => set({ connectionModalOpen: open }),
 
   connectLink: async (linkType, address) => {
-    await api.startMavlinkConnection(linkType, address);
-    set((state) => {
-      const next = state.activeConnections.includes(address)
-        ? state.activeConnections
-        : [...state.activeConnections, address];
-      return {
-        activeConnections: next,
-        connected: next.length > 0,
-        connectionLabel: next.length > 1 ? `${next.length} LINKS` : address,
-        connectionModalOpen: false,
-      };
-    });
+    set({ connectionStatus: "connecting", connectionError: null });
+    try {
+      await api.startMavlinkConnection(linkType, address);
+      set((state) => {
+        const next = state.activeConnections.includes(address)
+          ? state.activeConnections
+          : [...state.activeConnections, address];
+        return {
+          activeConnections: next,
+          connected: next.length > 0,
+          connectionStatus: "connected",
+          connectionError: null,
+          connectionLabel: next.length > 1 ? `${next.length} LINKS` : address,
+          connectionModalOpen: false,
+        };
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      set({ connectionStatus: "disconnected", connectionError: message });
+      throw error;
+    }
   },
 
   disconnectLink: async (address) => {
@@ -532,10 +546,7 @@ export const useGcsStore = create<GcsState>((set, get) => ({
         if (!assigned) return m;
         const reachedWp = Math.max(0, assigned.mission_reached - 1);
         if (reachedWp === 0 && assigned.mission_seq <= 1) return m;
-        const effective = Math.max(
-          reachedWp,
-          assigned.mission_seq > 2 ? assigned.mission_seq - 2 : 0
-        );
+        const effective = Math.max(reachedWp, assigned.mission_seq);
         const pct = Math.min(
           100,
           Math.round((effective / m.waypoints.length) * 100)
@@ -552,6 +563,10 @@ export const useGcsStore = create<GcsState>((set, get) => ({
         activeAlerts: snapshot.active_alerts,
         vehicleTrails: nextTrails,
         telemetryHistory: nextHistory,
+        connectionStatus:
+          snapshot.vehicles.length === 0
+            ? (state.activeConnections.length > 0 ? "timed_out" : state.connectionStatus)
+            : "connected",
         selectedVehicleId:
           snapshot.vehicles.length > 0 &&
           !snapshot.vehicles.some((v) => v.id === state.selectedVehicleId)

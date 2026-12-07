@@ -51,16 +51,19 @@ pub fn check_airspace(lat: f64, lon: f64) -> AirspaceStatus {
     if lat == 0.0 && lon == 0.0 {
         return AirspaceStatus::Approved;
     }
-    let dist_m = haversine_m(lat, lon, MOCK_NFZ_LAT, MOCK_NFZ_LON);
-    if dist_m <= MOCK_NFZ_RADIUS_M {
-        AirspaceStatus::Denied {
-            reason: format!(
-                "Airspace Denied (AirspaceAuthorization::Denied): ({lat:.5}, {lon:.5}) is {dist_m:.0}m inside 500m NFZ"
-            ),
+    for zone in get_nfz_zones_list() {
+        let dist_m = haversine_m(lat, lon, zone.lat, zone.lon);
+        if dist_m <= zone.radius_m {
+            return AirspaceStatus::Denied {
+                reason: format!(
+                    "Airspace Denied: ({lat:.5}, {lon:.5}) is {dist_m:.0}m inside {} ({:.0}m)",
+                    zone.name,
+                    zone.radius_m
+                ),
+            };
         }
-    } else {
-        AirspaceStatus::Approved
     }
+    AirspaceStatus::Approved
 }
 
 pub fn check_remote_id(vehicles: &HashMap<u8, VehicleRawState>) -> RemoteIdStatus {
