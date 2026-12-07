@@ -8,6 +8,9 @@ import {
   MousePointer,
   Navigation,
   Ruler,
+  Shield,
+  Trash2,
+  Upload,
 } from "lucide-react";
 import {
   Map,
@@ -90,6 +93,18 @@ function estimateBatteryAtLanding(
 const MAP_TILE_URL = navigator.userAgent.includes("Windows")
   ? "http://map.localhost/{z}/{x}/{y}.png"
   : "map://localhost/{z}/{x}/{y}.png";
+
+function isValidCoordinate(lat: number, lon: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lon >= -180 &&
+    lon <= 180 &&
+    !(lat === 0 && lon === 0)
+  );
+}
 
 const DARK_TACTICAL_STYLE: StyleSpecification = {
   version: 8,
@@ -180,6 +195,7 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
     },
     "gcs-accuracy": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
     "gcs-drone-link": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+    "custom-geofence": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
     "nfz-zones": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
     "vehicle-trails": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
     "mission-path": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
@@ -274,6 +290,23 @@ const DARK_TACTICAL_STYLE: StyleSpecification = {
         "line-width": 2,
         "line-opacity": 0.85,
         "line-dasharray": [4, 3],
+      },
+    },
+    {
+      id: "custom-geofence-fill",
+      type: "fill",
+      source: "custom-geofence",
+      paint: { "fill-color": "#f59e0b", "fill-opacity": 0.12 },
+    },
+    {
+      id: "custom-geofence-line",
+      type: "line",
+      source: "custom-geofence",
+      paint: {
+        "line-color": "#fbbf24",
+        "line-width": 2.2,
+        "line-dasharray": [4, 2],
+        "line-opacity": 0.9,
       },
     },
     {
@@ -378,6 +411,7 @@ const TOOL_ITEMS: { id: MapTool; label: string; Icon: typeof MousePointer }[] = 
   { id: "survey", label: "Survey Grid", Icon: Grid },
   { id: "fly_here", label: "Fly Here", Icon: Navigation },
   { id: "measure", label: "Measure", Icon: Ruler },
+  { id: "geofence", label: "Geofence", Icon: Shield },
   { id: "set_gcs", label: "Set GCS", Icon: Crosshair },
 ];
 
@@ -420,11 +454,18 @@ export function SituationMap() {
     nfzZones,
     vehicleTrails,
     defaultAltitudeM,
+    selectedWaypointSeq,
+    geofencePoints,
     selectVehicle,
     setMapTool,
     setBasemapMode,
     setDefaultAltitudeM,
     addWaypointToActiveMission,
+    updateWaypointInActiveMission,
+    removeWaypointFromActiveMission,
+    setSelectedWaypointSeq,
+    addGeofencePoint,
+    clearGeofencePoints,
     generateSurveyGridAt,
   } = useGcsStore(
     useShallow((s) => ({
@@ -438,11 +479,18 @@ export function SituationMap() {
       nfzZones: s.nfzZones,
       vehicleTrails: s.vehicleTrails,
       defaultAltitudeM: s.defaultAltitudeM,
+      selectedWaypointSeq: s.selectedWaypointSeq,
+      geofencePoints: s.geofencePoints,
       selectVehicle: s.selectVehicle,
       setMapTool: s.setMapTool,
       setBasemapMode: s.setBasemapMode,
       setDefaultAltitudeM: s.setDefaultAltitudeM,
       addWaypointToActiveMission: s.addWaypointToActiveMission,
+      updateWaypointInActiveMission: s.updateWaypointInActiveMission,
+      removeWaypointFromActiveMission: s.removeWaypointFromActiveMission,
+      setSelectedWaypointSeq: s.setSelectedWaypointSeq,
+      addGeofencePoint: s.addGeofencePoint,
+      clearGeofencePoints: s.clearGeofencePoints,
       generateSurveyGridAt: s.generateSurveyGridAt,
     }))
   );
@@ -497,7 +545,8 @@ export function SituationMap() {
     setFlyFeedback("GCS -> Switched back to Auto GPS");
   };
 
-  // Continuous live laptop (GCS) location via watchPosition with IP fallback
+  // Continuous live laptop (GCS) location from browser GNSS/WLAN positioning.
+  // A network-IP lookup is intentionally not used because it is coarse and privacy-sensitive.
   useEffect(() => {
     let cancelled = false;
     let watchId: number | null = null;
@@ -526,17 +575,6 @@ export function SituationMap() {
       setGcsLocation({ lat, lon, label, accuracyM });
     };
 
-    const fetchIpFallback = () => {
-      void fetch("https://ipwho.is/")
-        .then((r) => r.json())
-        .then((d) => {
-          if (d?.success && typeof d.latitude === "number" && typeof d.longitude === "number") {
-            applyLoc(d.latitude, d.longitude, d.city ? `GCS (${d.city})` : "GCS (LAPTOP)", 500);
-          }
-        })
-        .catch(() => {});
-    };
-
     if ("geolocation" in navigator) {
       watchId = navigator.geolocation.watchPosition(
         (pos) =>
@@ -546,11 +584,9 @@ export function SituationMap() {
             "GCS (LIVE)",
             pos.coords.accuracy
           ),
-        () => fetchIpFallback(),
+        () => {},
         { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 }
       );
-    } else {
-      fetchIpFallback();
     }
 
     return () => {
@@ -651,9 +687,11 @@ export function SituationMap() {
     const map = new Map({
       container: containerRef.current,
       style: DARK_TACTICAL_STYLE,
-      center: [78.9629, 20.5937],
-      zoom: 4,
+      center: [0, 20],
+      zoom: 2.3,
       attributionControl: false,
+      maxPitch: 65,
+      renderWorldCopies: false,
     });
 
     map.addControl(new NavigationControl({ showCompass: true }), "bottom-left");
@@ -708,6 +746,8 @@ export function SituationMap() {
           .catch((err) => setFlyFeedback(String(err)));
       } else if (mapTool === "measure") {
         setMeasurePoints((prev) => [...prev, [lng, lat]]);
+      } else if (mapTool === "geofence") {
+        addGeofencePoint(lat, lng);
       } else if (mapTool === "set_gcs") {
         pinGcsLocation(lat, lng);
         setMapTool("select");
@@ -731,6 +771,7 @@ export function SituationMap() {
     selectedVehicleId,
     defaultAltitudeM,
     addWaypointToActiveMission,
+    addGeofencePoint,
     generateSurveyGridAt,
     setMapTool,
   ]);
@@ -904,7 +945,7 @@ export function SituationMap() {
 
     displayVehicles.forEach((vehicle) => {
       const { lat, lon, yaw, home_lat, home_lon, battery_remaining } = vehicle.telemetry;
-      if (lat === 0 && lon === 0) return;
+      if (!isValidCoordinate(lat, lon)) return;
 
       if (!centeredOnceRef.current && liveVehicles.length > 0) {
         centeredOnceRef.current = true;
@@ -954,18 +995,73 @@ export function SituationMap() {
       `;
     });
 
-    // 2. Waypoint markers for active mission
+    // 2. Waypoint markers for active mission (draggable + clickable to edit)
     wpMarkersRef.current.forEach((m) => m.remove());
     wpMarkersRef.current = [];
     if (activeMission) {
       activeMission.waypoints.forEach((wp, idx) => {
+        const isSelected = selectedWaypointSeq === wp.seq;
         const el = document.createElement("div");
-        el.className =
-          "px-1.5 h-6 rounded-full bg-amber-400 text-slate-950 text-[10px] font-mono font-bold flex items-center justify-center border-2 border-slate-950 shadow-lg";
+        el.className = `px-1.5 h-6 rounded-full ${
+          isSelected
+            ? "bg-cyan-400 text-slate-950 ring-2 ring-white"
+            : "bg-amber-400 text-slate-950"
+        } text-[10px] font-mono font-bold flex items-center justify-center border-2 border-slate-950 shadow-lg cursor-grab active:cursor-grabbing`;
+        el.title = `WP${String(idx + 1).padStart(2, "0")} · Click to edit or drag to move`;
         el.textContent = `WP${String(idx + 1).padStart(2, "0")}`;
-        const m = new Marker({ element: el }).setLngLat([wp.lon, wp.lat]).addTo(map);
+        el.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          setSelectedWaypointSeq(isSelected ? null : wp.seq);
+        });
+        const m = new Marker({ element: el, draggable: true })
+          .setLngLat([wp.lon, wp.lat])
+          .addTo(map);
+        m.on("dragend", () => {
+          const ll = m.getLngLat();
+          void updateWaypointInActiveMission(wp.seq, { lat: ll.lat, lon: ll.lng });
+          setFlyFeedback(
+            `WP${String(idx + 1).padStart(2, "0")} -> ${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}`
+          );
+        });
         wpMarkersRef.current.push(m);
       });
+    }
+
+    // 2b. Custom Geofence polygon source
+    const fenceSrc = map.getSource("custom-geofence") as GeoJSONSource | undefined;
+    if (fenceSrc) {
+      if (geofencePoints.length >= 3) {
+        const ring = [
+          ...geofencePoints.map(([la, lo]) => [lo, la]),
+          [geofencePoints[0][1], geofencePoints[0][0]],
+        ];
+        fenceSrc.setData({
+          type: "FeatureCollection",
+          features: [
+            {
+              type: "Feature",
+              properties: {},
+              geometry: { type: "Polygon", coordinates: [ring] },
+            },
+          ],
+        });
+      } else if (geofencePoints.length >= 2) {
+        fenceSrc.setData({
+          type: "FeatureCollection",
+          features: [
+            {
+              type: "Feature",
+              properties: {},
+              geometry: {
+                type: "LineString",
+                coordinates: geofencePoints.map(([la, lo]) => [lo, la]),
+              },
+            },
+          ],
+        });
+      } else {
+        fenceSrc.setData({ type: "FeatureCollection", features: [] });
+      }
     }
 
     // 3. GeoJSON Sources
@@ -1072,7 +1168,11 @@ export function SituationMap() {
     measurePoints,
     rtlPreviewActive,
     selectedVehicleId,
+    selectedWaypointSeq,
+    geofencePoints,
     selectVehicle,
+    setSelectedWaypointSeq,
+    updateWaypointInActiveMission,
   ]);
 
   let totalMeasureM = 0;
@@ -1110,10 +1210,25 @@ export function SituationMap() {
     gcsLocation && activeVehicle
       ? bearingDeg(gcsLocation.lat, gcsLocation.lon, activeVehicle.lat, activeVehicle.lon)
       : null;
+  const selectedWp =
+    selectedWaypointSeq !== null && activeMission
+      ? activeMission.waypoints.find((w) => w.seq === selectedWaypointSeq) ?? null
+      : null;
 
   return (
     <main className="relative flex-1 min-w-0 h-full overflow-hidden bg-[#080f1c]">
       <div ref={containerRef} className="absolute inset-0 w-full h-full" />
+
+      {!mapLoaded && (
+        <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#080f1c]">
+          <div className="flex items-center gap-3 rounded-xl border border-cyan-500/20 bg-slate-950/80 px-4 py-3 shadow-[0_18px_50px_rgba(0,0,0,0.45)] aperture-enter">
+            <span className="h-2 w-2 rounded-full bg-cyan-400 animate-pulse" />
+            <span className="text-[11px] font-mono font-semibold tracking-[0.16em] text-cyan-200 uppercase">
+              Initializing tactical map
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Top Map Tools Toolbar */}
       <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex items-start justify-between gap-2 flex-wrap">
@@ -1282,8 +1397,82 @@ export function SituationMap() {
         </div>
       </div>
 
-      {/* Mission Planner GPS Telemetry HUD / Measure / Fly-Here Feedback */}
-      {(cursorCoords || gcsLocation || measurePoints.length > 0 || flyFeedback) && (
+      {/* Selected Waypoint Editor Card */}
+      {selectedWp && (
+        <div className="pointer-events-auto absolute bottom-16 left-4 z-20 w-64 rounded-xl bg-slate-950/95 backdrop-blur-md border border-cyan-500/40 p-3 shadow-[0_0_16px_rgba(34,211,238,0.2)] space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-mono font-bold text-cyan-300">
+              WP{String(selectedWp.seq + 1).padStart(2, "0")} EDITOR
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedWaypointSeq(null)}
+              className="text-[10px] text-slate-400 hover:text-white px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+          <div className="text-[10px] font-mono text-slate-400">
+            {selectedWp.lat.toFixed(5)}, {selectedWp.lon.toFixed(5)}
+          </div>
+          <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono">
+            <label className="space-y-0.5">
+              <span className="text-slate-400">ALT (m)</span>
+              <input
+                type="number"
+                value={selectedWp.alt_relative}
+                onChange={(e) =>
+                  void updateWaypointInActiveMission(selectedWp.seq, {
+                    alt_relative: Number(e.target.value) || 0,
+                  })
+                }
+                className="w-full px-1.5 py-1 rounded bg-slate-900 border border-slate-700 text-cyan-200"
+              />
+            </label>
+            <label className="space-y-0.5">
+              <span className="text-slate-400">SPD m/s</span>
+              <input
+                type="number"
+                value={selectedWp.speed_ms ?? 8}
+                onChange={(e) =>
+                  void updateWaypointInActiveMission(selectedWp.seq, {
+                    speed_ms: Number(e.target.value) || 5,
+                  })
+                }
+                className="w-full px-1.5 py-1 rounded bg-slate-900 border border-slate-700 text-emerald-200"
+              />
+            </label>
+            <label className="space-y-0.5">
+              <span className="text-slate-400">HOLD (s)</span>
+              <input
+                type="number"
+                value={selectedWp.loiter_sec ?? 0}
+                onChange={(e) =>
+                  void updateWaypointInActiveMission(selectedWp.seq, {
+                    loiter_sec: Number(e.target.value) || 0,
+                  })
+                }
+                className="w-full px-1.5 py-1 rounded bg-slate-900 border border-slate-700 text-amber-200"
+              />
+            </label>
+          </div>
+          <button
+            type="button"
+            onClick={() => void removeWaypointFromActiveMission(selectedWp.seq)}
+            className="w-full py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/35 text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Trash2 className="w-3 h-3" />
+            Delete Waypoint
+          </button>
+        </div>
+      )}
+
+      {/* Mission Planner GPS Telemetry HUD / Measure / Geofence / Fly-Here Feedback */}
+      {(cursorCoords ||
+        gcsLocation ||
+        measurePoints.length > 0 ||
+        geofencePoints.length > 0 ||
+        flyFeedback) && (
         <div className="pointer-events-auto absolute bottom-4 left-1/2 -translate-x-1/2 z-20 rounded-xl bg-slate-950/90 backdrop-blur-md border border-cyan-500/30 px-3.5 py-1.5 flex items-center gap-3 text-[11px] font-mono shadow-[0_0_12px_rgba(0,255,255,0.18)] whitespace-nowrap">
           {cursorCoords && (
             <span className="text-slate-200">
@@ -1335,6 +1524,39 @@ export function SituationMap() {
                 className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
               >
                 Clear
+              </button>
+            </>
+          )}
+          {geofencePoints.length > 0 && (
+            <>
+              <span className="text-amber-300">
+                FENCE: {geofencePoints.length} pts
+              </span>
+              {geofencePoints.length >= 3 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void api
+                      .uploadGeofence(selectedVehicleId, geofencePoints)
+                      .then(() =>
+                        setFlyFeedback(
+                          `FENCE UPLOADED (${geofencePoints.length} pts) -> SYSID ${selectedVehicleId}`
+                        )
+                      )
+                      .catch((err) => setFlyFeedback(String(err)));
+                  }}
+                  className="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 flex items-center gap-1 cursor-pointer"
+                >
+                  <Upload className="w-3 h-3" />
+                  Upload Fence
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={clearGeofencePoints}
+                className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+              >
+                Clear Fence
               </button>
             </>
           )}

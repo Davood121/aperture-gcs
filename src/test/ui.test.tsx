@@ -5,6 +5,7 @@ import { MissionRail } from "../components/MissionRail";
 import { InspectionDrawer } from "../components/InspectionDrawer";
 import { SituationMap } from "../components/SituationMap";
 import { SensorsView } from "../components/SensorsView";
+import { ReplayConsoleView } from "../components/ReplayConsoleView";
 import { useGcsStore } from "../store/gcsStore";
 
 describe("Aperture GCS Commercial UI Suite", () => {
@@ -98,6 +99,7 @@ describe("Aperture GCS Commercial UI Suite", () => {
       "Survey Grid",
       "Fly Here",
       "Measure",
+      "Geofence",
       "Set GCS",
       "My Location",
       "Drone",
@@ -126,5 +128,13 @@ describe("Aperture GCS Commercial UI Suite", () => {
     expect(screen.getByText("Rangefinder / LiDAR")).toBeInTheDocument();
     expect(screen.getByText(/RC Receiver Inputs/i)).toBeInTheDocument();
     expect(screen.getByText(/ESC \/ Motor Outputs/i)).toBeInTheDocument();
+  });
+
+  it("renders ReplayConsoleView with Scrubber, .tlog Replay, and CSV/HTML Client Report Exports", () => {
+    render(<ReplayConsoleView />);
+    expect(screen.getByText(/Flight Replay, Scrubber & Client Reports/i)).toBeInTheDocument();
+    expect(screen.getByLabelText("Replay Scrubber")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Export CSV/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Export HTML Report/i })).toBeInTheDocument();
   });
 });

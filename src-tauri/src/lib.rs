@@ -374,6 +374,20 @@ async fn upload_mission_to_vehicle(
 }
 
 #[tauri::command]
+async fn upload_geofence(
+    runtime: State<'_, MavlinkRuntime>,
+    emcon: State<'_, EmconState>,
+    system_id: u8,
+    points: Vec<[f64; 2]>,
+) -> Result<(), String> {
+    if emcon.is_active() {
+        return Err("EMCON Active: Radio Silence engaged".to_string());
+    }
+    let cmd_tx = runtime.get_cmd_tx(system_id).await?;
+    mavlink_engine::upload_geofence_core(&cmd_tx, system_id, &points).await
+}
+
+#[tauri::command]
 async fn fly_to_point(
     runtime: State<'_, MavlinkRuntime>,
     emcon: State<'_, EmconState>,
@@ -518,6 +532,7 @@ pub fn run() {
             upload_mission,
             download_mission,
             upload_mission_to_vehicle,
+            upload_geofence,
             fly_to_point,
             calibrate_vehicle,
             run_motor_test,

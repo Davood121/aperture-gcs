@@ -15,7 +15,7 @@ import {
 } from "../lib/ipc";
 
 export type WorkspaceTab = "tactical" | "sensors" | "parameters" | "replay" | "setup";
-export type MapTool = "select" | "waypoint" | "survey" | "fly_here" | "measure" | "set_gcs";
+export type MapTool = "select" | "waypoint" | "survey" | "fly_here" | "measure" | "set_gcs" | "geofence";
 export type BasemapMode = "hybrid" | "dark" | "satellite" | "offline" | "grid";
 
 export interface TelemetryHistoryPoint {
@@ -56,6 +56,8 @@ interface GcsState {
   vehicleTrails: Record<number, [number, number][]>;
   telemetryHistory: Record<number, TelemetryHistoryPoint[]>;
   defaultAltitudeM: number;
+  selectedWaypointSeq: number | null;
+  geofencePoints: [number, number][];
   missionUploadProgress: {
     uploading: boolean;
     systemId: number | null;
@@ -81,6 +83,11 @@ interface GcsState {
   createMission: (name: string, assignedVehicleId: number) => Promise<void>;
   deleteMission: (id: string) => Promise<void>;
   addWaypointToActiveMission: (lat: number, lon: number) => Promise<void>;
+  updateWaypointInActiveMission: (seq: number, patch: Partial<Waypoint>) => Promise<void>;
+  removeWaypointFromActiveMission: (seq: number) => Promise<void>;
+  setSelectedWaypointSeq: (seq: number | null) => void;
+  addGeofencePoint: (lat: number, lon: number) => void;
+  clearGeofencePoints: () => void;
   generateSurveyGridAt: (centerLat: number, centerLon: number) => Promise<void>;
   clearMissionWaypoints: (missionId: string) => Promise<void>;
   uploadMissionToVehicle: (systemId: number, missionId: string) => Promise<void>;
@@ -128,6 +135,8 @@ export const useGcsStore = create<GcsState>((set, get) => ({
   vehicleTrails: {},
   telemetryHistory: {},
   defaultAltitudeM: 30,
+  selectedWaypointSeq: null,
+  geofencePoints: [],
   missionUploadProgress: {
     uploading: false,
     systemId: null,
@@ -273,8 +282,43 @@ export const useGcsStore = create<GcsState>((set, get) => ({
     await api.saveMission(updated);
     set((state) => ({
       missions: state.missions.map((m) => (m.id === updated.id ? updated : m)),
+      selectedWaypointSeq: nextWp.seq,
     }));
   },
+
+  updateWaypointInActiveMission: async (seq, patch) => {
+    const target = get().missions.find((m) => m.id === get().activeMissionId) ?? get().missions[0];
+    if (!target) return;
+    const updated: MissionCard = {
+      ...target,
+      waypoints: target.waypoints.map((w) => (w.seq === seq ? { ...w, ...patch } : w)),
+    };
+    await api.saveMission(updated);
+    set((state) => ({
+      missions: state.missions.map((m) => (m.id === updated.id ? updated : m)),
+    }));
+  },
+
+  removeWaypointFromActiveMission: async (seq) => {
+    const target = get().missions.find((m) => m.id === get().activeMissionId) ?? get().missions[0];
+    if (!target) return;
+    const nextWps = target.waypoints
+      .filter((w) => w.seq !== seq)
+      .map((w, idx) => ({ ...w, seq: idx }));
+    const updated: MissionCard = { ...target, waypoints: nextWps };
+    await api.saveMission(updated);
+    set((state) => ({
+      missions: state.missions.map((m) => (m.id === updated.id ? updated : m)),
+      selectedWaypointSeq: null,
+    }));
+  },
+
+  setSelectedWaypointSeq: (seq) => set({ selectedWaypointSeq: seq }),
+
+  addGeofencePoint: (lat, lon) =>
+    set((state) => ({ geofencePoints: [...state.geofencePoints, [lat, lon]] })),
+
+  clearGeofencePoints: () => set({ geofencePoints: [] }),
 
   generateSurveyGridAt: async (centerLat, centerLon) => {
     let target = get().missions.find((m) => m.id === get().activeMissionId);

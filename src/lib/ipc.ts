@@ -296,6 +296,8 @@ export const api = {
     invoke<number[]>("get_rc_channels", { systemId }),
   uploadMission: (systemId: number, waypoints: Waypoint[]): Promise<void> =>
     invoke<void>("upload_mission", { systemId, waypoints }),
+  uploadGeofence: (systemId: number, points: [number, number][]): Promise<void> =>
+    invoke<void>("upload_geofence", { systemId, points }),
   downloadMission: (systemId: number): Promise<Waypoint[]> =>
     invoke<Waypoint[]>("download_mission", { systemId }),
   uploadMissionToVehicle: (

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use mavlink::dialects::ardupilotmega::{
-    COMMAND_LONG_DATA, HEARTBEAT_DATA, MISSION_ACK_DATA, MISSION_COUNT_DATA,
+    COMMAND_LONG_DATA, FENCE_POINT_DATA, HEARTBEAT_DATA, MISSION_ACK_DATA, MISSION_COUNT_DATA,
     MISSION_ITEM_DATA, MISSION_ITEM_INT_DATA, MISSION_REQUEST_DATA, MISSION_REQUEST_INT_DATA,
     MISSION_REQUEST_LIST_DATA, MavAutopilot, MavCmd, MavFrame as MavCoordFrame, MavMessage,
     MavMissionResult, MavModeFlag, MavParamType, MavState, MavType, PARAM_REQUEST_LIST_DATA,
@@ -1170,6 +1170,64 @@ pub async fn download_mission_handshake(
         .await;
 
     Ok(waypoints)
+}
+
+/// Uploads an inclusion polygon geofence via ArduPilot FENCE_POINT + FENCE_TOTAL/FENCE_ENABLE.
+pub async fn upload_geofence_core(
+    cmd_tx: &mpsc::Sender<OutboundCommand>,
+    system_id: u8,
+    points: &[[f64; 2]],
+) -> Result<(), String> {
+    if points.len() < 3 {
+        return Err("Geofence polygon requires at least 3 vertices".to_string());
+    }
+    // Vertex 0 is return point (centroid); vertices 1..=N are polygon boundary; vertex N+1 closes loop
+    let n = points.len();
+    let avg_lat = points.iter().map(|p| p[0]).sum::<f64>() / n as f64;
+    let avg_lon = points.iter().map(|p| p[1]).sum::<f64>() / n as f64;
+
+    let mut ring: Vec<[f64; 2]> = Vec::with_capacity(n + 2);
+    ring.push([avg_lat, avg_lon]);
+    ring.extend_from_slice(points);
+    ring.push(points[0]);
+
+    let count = ring.len() as u8;
+    cmd_tx
+        .send(OutboundCommand::SetParam {
+            system_id,
+            param_id: "FENCE_TOTAL".to_string(),
+            param_value: count as f32,
+        })
+        .await
+        .map_err(|e| format!("failed to set FENCE_TOTAL: {e}"))?;
+
+    for (idx, pt) in ring.iter().enumerate() {
+        cmd_tx
+            .send(OutboundCommand::SendRaw(MavMessage::FENCE_POINT(
+                FENCE_POINT_DATA {
+                    target_system: system_id,
+                    target_component: 1,
+                    idx: idx as u8,
+                    count,
+                    lat: pt[0] as f32,
+                    lng: pt[1] as f32,
+                },
+            )))
+            .await
+            .map_err(|e| format!("failed to send FENCE_POINT {idx}: {e}"))?;
+        tokio::time::sleep(Duration::from_millis(35)).await;
+    }
+
+    cmd_tx
+        .send(OutboundCommand::SetParam {
+            system_id,
+            param_id: "FENCE_ENABLE".to_string(),
+            param_value: 1.0,
+        })
+        .await
+        .map_err(|e| format!("failed to enable FENCE_ENABLE: {e}"))?;
+
+    Ok(())
 }
 
 fn copter_mode_id(mode: &str) -> u32 {
