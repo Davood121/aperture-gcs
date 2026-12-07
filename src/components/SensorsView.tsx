@@ -438,22 +438,47 @@ export function SensorsView() {
 
         {/* ESC / Motor Outputs M1-M8 */}
         <section className="rounded-xl bg-slate-900/75 border border-cyan-500/25 p-4 space-y-2">
-          <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-cyan-300 flex items-center gap-2">
-            <Gauge className="w-4 h-4" />
-            ESC / Motor Outputs (M1–M8)
-          </h2>
-          {(vehicle?.motor_outputs ?? [0, 0, 0, 0, 0, 0, 0, 0]).map((pwm, idx) => {
-            const pct = pwm <= 900 ? 0 : Math.min(100, ((pwm - 1000) / 1000) * 100);
+          {(() => {
+            const motors = vehicle?.motor_outputs ?? [0, 0, 0, 0, 0, 0, 0, 0];
+            const active = motors.filter((m) => m >= 900);
+            const spread = active.length >= 2 ? Math.max(...active) - Math.min(...active) : 0;
             return (
-              <div key={idx} className="flex items-center gap-2 text-[11px] font-mono">
-                <span className="w-8 text-slate-400">M{idx + 1}</span>
-                <div className="flex-1 h-2 rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
-                  <div className="h-full bg-cyan-400" style={{ width: `${pct}%` }} />
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-cyan-300 flex items-center gap-2">
+                    <Gauge className="w-4 h-4" />
+                    ESC / Motor Outputs (M1–M8)
+                  </h2>
+                  <span
+                    className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                      spread > 100
+                        ? "bg-amber-500/15 border-amber-500/40 text-amber-300"
+                        : "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                    }`}
+                  >
+                    SPREAD {spread} µs
+                  </span>
                 </div>
-                <span className="w-12 text-right text-slate-200">{pwm}</span>
-              </div>
+                {motors.map((pwm, idx) => {
+                  const pct = pwm <= 900 ? 0 : Math.min(100, ((pwm - 1000) / 1000) * 100);
+                  return (
+                    <div key={idx} className="flex items-center gap-2 text-[11px] font-mono">
+                      <span className="w-8 text-slate-400">M{idx + 1}</span>
+                      <div className="flex-1 h-2 rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
+                        <div className="h-full bg-cyan-400" style={{ width: `${pct}%` }} />
+                      </div>
+                      <span className="w-12 text-right text-slate-200">{pwm}</span>
+                    </div>
+                  );
+                })}
+                {spread > 100 && (
+                  <div className="text-[10px] font-mono text-amber-300/90 pt-1">
+                    Uneven motor PWM ({spread} µs spread) — check Level Horizon / bench tilt PID I-term or ESC calibration.
+                  </div>
+                )}
+              </>
             );
-          })}
+          })()}
         </section>
       </div>
     </div>
