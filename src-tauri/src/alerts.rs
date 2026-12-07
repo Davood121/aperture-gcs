@@ -85,13 +85,14 @@ impl AlertManager {
                 );
             }
 
-            // 2. GPS Loss (fix_type < 3)
-            if v.fix_type < 3 {
+            // 2. GPS Loss (fix_type < 3) — only warn if a GPS sensor is actually present
+            let gps_present = (v.sensors.sensors_present & (1 << 5)) != 0;
+            if gps_present && v.fix_type < 3 {
                 self.emit_with_cooldown(
                     app,
                     now,
                     format!("gps-warn-{}", v.id),
-                    Duration::from_secs(15),
+                    Duration::from_secs(120),
                     AlertSeverity::Warning,
                     format!(
                         "GPS Fix Degraded: SYSID {} (fix_type={}, sats={})",

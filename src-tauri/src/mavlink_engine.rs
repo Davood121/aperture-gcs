@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
+#[allow(deprecated)]
+use mavlink::dialects::ardupilotmega::MISSION_ITEM_DATA;
 use mavlink::dialects::ardupilotmega::{
     COMMAND_LONG_DATA, FENCE_POINT_DATA, HEARTBEAT_DATA, MISSION_ACK_DATA, MISSION_COUNT_DATA,
     MISSION_ITEM_INT_DATA, MISSION_REQUEST_INT_DATA,
@@ -375,12 +377,15 @@ async fn run_connection_loop(
                                     }
                                     let raw_bytes = serialize_frame(header, &msg);
                                     tlog.record_packet(&raw_bytes).await;
+                                    #[allow(deprecated)]
                                     if matches!(
                                         &msg,
                                         MavMessage::MISSION_REQUEST_INT(_)
+                                            | MavMessage::MISSION_REQUEST(_)
                                             | MavMessage::MISSION_ACK(_)
                                             | MavMessage::MISSION_COUNT(_)
                                             | MavMessage::MISSION_ITEM_INT(_)
+                                            | MavMessage::MISSION_ITEM(_)
                                     ) {
                                         let _ = mission_tx.send((header.system_id, msg.clone()));
                                     }
@@ -969,6 +974,7 @@ pub async fn upload_mission_core<F: Fn(u16, u16)>(
             continue;
         }
 
+        #[allow(deprecated)]
         match recv_msg.1 {
             MavMessage::MISSION_REQUEST_INT(req) => {
                 if let Some(item) = items.get(req.seq as usize) {
@@ -979,6 +985,33 @@ pub async fn upload_mission_core<F: Fn(u16, u16)>(
                         )))
                         .await
                         .map_err(|e| format!("failed to send MISSION_ITEM_INT: {e}"))?;
+                }
+            }
+            MavMessage::MISSION_REQUEST(req) => {
+                if let Some(item) = items.get(req.seq as usize) {
+                    on_progress(req.seq + 1, count);
+                    let legacy_item = MISSION_ITEM_DATA {
+                        target_system: item.target_system,
+                        target_component: item.target_component,
+                        seq: item.seq,
+                        frame: item.frame,
+                        command: item.command,
+                        current: item.current,
+                        autocontinue: item.autocontinue,
+                        param1: item.param1,
+                        param2: item.param2,
+                        param3: item.param3,
+                        param4: item.param4,
+                        x: item.x as f32 / 1e7,
+                        y: item.y as f32 / 1e7,
+                        z: item.z,
+                    };
+                    cmd_tx
+                        .send(OutboundCommand::SendRaw(MavMessage::MISSION_ITEM(
+                            legacy_item,
+                        )))
+                        .await
+                        .map_err(|e| format!("failed to send MISSION_ITEM: {e}"))?;
                 }
             }
             MavMessage::MISSION_ACK(ack) => {
