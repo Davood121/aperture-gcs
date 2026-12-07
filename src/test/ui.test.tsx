@@ -28,6 +28,7 @@ describe("Aperture GCS Commercial UI Suite", () => {
     render(<TopRibbon />);
     expect(screen.getByText(/Aperture GCS/i)).toBeInTheDocument();
     expect(screen.getByText("PRO")).toBeInTheDocument();
+    expect(screen.getByText(/IST$/)).toBeInTheDocument();
     expect(screen.getByText(/LINK OFFLINE/i)).toBeInTheDocument();
 
     const paramsTab = screen.getByRole("button", { name: /Params/i });

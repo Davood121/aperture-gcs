@@ -20,8 +20,9 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { useGcsStore, type WorkspaceTab } from "../store/gcsStore";
 
-function formatUtcClock(date: Date): string {
-  return date.toISOString().slice(11, 19) + " UTC";
+function formatIstClock(date: Date): string {
+  const ist = new Date(date.getTime() + 5.5 * 3_600_000);
+  return ist.toISOString().slice(11, 19) + " IST";
 }
 
 function fixTypeLabel(fixType: number): string {
@@ -83,11 +84,11 @@ export function TopRibbon() {
     }))
   );
 
-  const [utcTime, setUtcTime] = useState(() => formatUtcClock(new Date()));
+  const [istTime, setIstTime] = useState(() => formatIstClock(new Date()));
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setUtcTime(formatUtcClock(new Date()));
+      setIstTime(formatIstClock(new Date()));
     }, 1000);
     return () => window.clearInterval(timer);
   }, []);
@@ -306,9 +307,12 @@ export function TopRibbon() {
           )}
           <span className="hidden min-[1650px]:inline">Inspector</span>
         </button>
-        <div className="font-mono text-[11px] tracking-wider text-cyan-200 bg-slate-900/90 border border-slate-800 px-2.5 py-1.5 rounded-md flex items-center gap-1.5 whitespace-nowrap">
+        <div
+          title="Indian Standard Time (UTC+05:30)"
+          className="font-mono text-[11px] tracking-wider text-cyan-200 bg-slate-900/90 border border-slate-800 px-2.5 py-1.5 rounded-md flex items-center gap-1.5 whitespace-nowrap"
+        >
           <Clock className="w-3.5 h-3.5 text-cyan-400" />
-          {utcTime}
+          {istTime}
         </div>
       </div>
     </header>
