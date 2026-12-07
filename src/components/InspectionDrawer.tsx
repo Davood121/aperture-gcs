@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Camera, Cpu, Gauge, Video, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
-import { api, type VehicleTelemetry } from "../lib/ipc";
+import { api, events, type VehicleTelemetry } from "../lib/ipc";
 import { useGcsStore, type TelemetryHistoryPoint } from "../store/gcsStore";
 import { VideoViewport } from "./VideoViewport";
 
@@ -345,8 +345,25 @@ export function InspectionDrawer() {
 
   const [cmdError, setCmdError] = useState<string | null>(null);
   const [cameraFeedOn, setCameraFeedOn] = useState(false);
+  const userToggledOffRef = useRef(false);
   const [gimbalPitch, setGimbalPitch] = useState(-30);
   const [selectedMode, setSelectedMode] = useState("GUIDED");
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void events
+      .onVideoFrame(() => {
+        if (!userToggledOffRef.current) {
+          setCameraFeedOn(true);
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   const live =
     liveVehicles.find((v) => v.id === selectedVehicleId) ?? liveVehicles[0];
@@ -442,9 +459,11 @@ export function InspectionDrawer() {
         onClick={() =>
           void runCmd(async () => {
             if (cameraFeedOn) {
+              userToggledOffRef.current = true;
               await api.stopVideoStream();
               setCameraFeedOn(false);
             } else {
+              userToggledOffRef.current = false;
               await api.startVideoStream(5600);
               setCameraFeedOn(true);
             }

@@ -268,6 +268,7 @@ export const api = {
     invoke<void>("start_video_stream", { port }),
   stopVideoStream: (): Promise<void> =>
     invoke<void>("stop_video_stream"),
+  getLocalIps: (): Promise<string[]> => invoke<string[]>("get_local_ips"),
   toggleEmcon: (active: boolean): Promise<boolean> =>
     invoke<boolean>("toggle_emcon", { active }),
   getEmconStatus: (): Promise<boolean> =>

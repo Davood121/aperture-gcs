@@ -6,6 +6,7 @@ import { InspectionDrawer } from "../components/InspectionDrawer";
 import { SituationMap } from "../components/SituationMap";
 import { SensorsView } from "../components/SensorsView";
 import { ReplayConsoleView } from "../components/ReplayConsoleView";
+import { SetupCalibrationView } from "../components/SetupCalibrationView";
 import { useGcsStore } from "../store/gcsStore";
 
 describe("Aperture GCS Commercial UI Suite", () => {
@@ -144,5 +145,12 @@ describe("Aperture GCS Commercial UI Suite", () => {
     expect(screen.getByLabelText("Replay Scrubber")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Export CSV/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Export HTML Report/i })).toBeInTheDocument();
+  });
+
+  it("renders SetupCalibrationView with built-in Raspberry Pi 4 Camera Link and 1-line auto-setup", () => {
+    render(<SetupCalibrationView />);
+    expect(screen.getByText(/Raspberry Pi 4 Camera Link/i)).toBeInTheDocument();
+    expect(screen.getByLabelText("Pi Sensor FOV")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Copy 1-Line Pi Auto-Setup/i })).toBeInTheDocument();
   });
 });

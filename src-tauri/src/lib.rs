@@ -185,6 +185,25 @@ async fn return_to_launch(
 }
 
 #[tauri::command]
+fn get_local_ips() -> Vec<String> {
+    let mut ips = Vec::new();
+    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("8.8.8.8:80").is_ok() {
+            if let Ok(addr) = sock.local_addr() {
+                let ip = addr.ip().to_string();
+                if !ip.starts_with("127.") {
+                    ips.push(ip);
+                }
+            }
+        }
+    }
+    if ips.is_empty() {
+        ips.push("192.168.137.1".to_string());
+    }
+    ips
+}
+
+#[tauri::command]
 async fn replay_tlog(
     runtime: State<'_, MavlinkRuntime>,
     path: String,
@@ -498,6 +517,14 @@ pub fn run() {
             ai_engine::start_ai_engine(app.handle().clone(), frame_rx);
             app.manage(VideoEngineState::new(frame_tx));
 
+            let app_handle_video = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let video_state = app_handle_video.state::<VideoEngineState>();
+                if let Err(e) = video_state.start(app_handle_video.clone(), 5600).await {
+                    eprintln!("[video] auto-start on UDP 5600 skipped: {e}");
+                }
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -520,6 +547,7 @@ pub fn run() {
             command_resolver::generate_current_manifest,
             start_video_stream,
             stop_video_stream,
+            get_local_ips,
             check_airspace_cmd,
             get_remote_id_status,
             get_nfz_zones,

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
+import { Copy, Video } from "lucide-react";
 import { api } from "../lib/ipc";
 import { useGcsStore } from "../store/gcsStore";
+import { VideoViewport } from "./VideoViewport";
 
 export function SetupCalibrationView() {
   const sysId = useGcsStore((s) => s.selectedVehicleId);
@@ -16,6 +18,28 @@ export function SetupCalibrationView() {
   const [throttlePct, setThrottlePct] = useState(8);
   const [propsRemoved, setPropsRemoved] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [gcsIp, setGcsIp] = useState("192.168.137.1");
+  const [fovMode, setFovMode] = useState<"4:3" | "16:9">("4:3");
+  const [copiedPiCmd, setCopiedPiCmd] = useState(false);
+
+  useEffect(() => {
+    void api.getLocalIps().then((ips) => {
+      if (Array.isArray(ips) && ips.length > 0) {
+        setGcsIp(ips[0]);
+      }
+    });
+  }, []);
+
+  const piWidth = 1280;
+  const piHeight = fovMode === "4:3" ? 960 : 720;
+  const piInstallCmd = `curl -sSL https://raw.githubusercontent.com/Davood121/aperture-gcs/master/setup_pi_stream.sh | bash -s -- ${gcsIp} 5600 ${piWidth} ${piHeight} 30 2500000`;
+
+  const handleCopyPiCmd = () => {
+    void navigator.clipboard?.writeText(piInstallCmd).then(() => {
+      setCopiedPiCmd(true);
+      window.setTimeout(() => setCopiedPiCmd(false), 2000);
+    });
+  };
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -201,6 +225,46 @@ export function SetupCalibrationView() {
           >
             Run 2s Motor Test
           </button>
+        </div>
+
+        {/* Built-In Raspberry Pi 4 Camera Link & Live Video Preview */}
+        <div className="rounded-2xl border border-cyan-500/30 bg-slate-950/85 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-cyan-200 flex items-center gap-2">
+              <Video className="w-4 h-4 text-cyan-400" />
+              Raspberry Pi 4 Camera Link (Auto UDP :5600)
+            </h2>
+            <select
+              aria-label="Pi Sensor FOV"
+              value={fovMode}
+              onChange={(e) => setFovMode(e.target.value as "4:3" | "16:9")}
+              className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-[11px] font-mono text-cyan-200"
+            >
+              <option value="4:3">4:3 Native (1280×960 · v1/v2/HQ)</option>
+              <option value="16:9">16:9 Native (1280×720 · v3)</option>
+            </select>
+          </div>
+          <div className="flex items-center gap-2 text-xs">
+            <label className="text-slate-400 whitespace-nowrap">GCS IP:</label>
+            <input
+              type="text"
+              value={gcsIp}
+              onChange={(e) => setGcsIp(e.target.value)}
+              className="w-36 px-2 py-1 rounded bg-slate-900 border border-slate-700 font-mono text-cyan-200"
+            />
+            <button
+              type="button"
+              onClick={handleCopyPiCmd}
+              className="flex-1 py-1.5 px-3 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/40 font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              {copiedPiCmd ? "Copied Pi Setup Command!" : "Copy 1-Line Pi Auto-Setup"}
+            </button>
+          </div>
+          <div className="rounded bg-black/70 border border-slate-800 px-2.5 py-1.5 text-[10px] font-mono text-slate-300 overflow-x-auto whitespace-nowrap">
+            {piInstallCmd}
+          </div>
+          <VideoViewport active={true} />
         </div>
       </div>
     </div>
