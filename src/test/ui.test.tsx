@@ -159,5 +159,7 @@ describe("Aperture GCS Commercial UI Suite", () => {
     });
     expect(screen.getByLabelText("Pi Sensor FOV")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Copy 1-Line Pi Auto-Setup/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Snapshot/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Arm ESC Calibration/i })).toBeInTheDocument();
   });
 });

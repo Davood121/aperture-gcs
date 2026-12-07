@@ -99,6 +99,22 @@ export function SetupCalibrationView() {
     },
   ];
 
+  const handleEscCalibration = async () => {
+    if (!propsRemoved) {
+      setFeedback("Confirm propellers are removed before arming ESC Calibration.");
+      return;
+    }
+    setFeedback(null);
+    try {
+      await api.setVehicleParameter(sysId, "ESC_CALIBRATION", 3);
+      setFeedback(
+        "ESC_CALIBRATION=3 set on FC. Now unplug USB + LiPo, reconnect LiPo with full throttle (or follow ArduPilot safety switch tones) to calibrate ESCs."
+      );
+    } catch (e) {
+      setFeedback(String(e));
+    }
+  };
+
   return (
     <div className="flex-1 min-h-0 grid grid-cols-2 gap-4 bg-[#080f1c] p-6 overflow-y-auto">
       {/* Pre-Flight Checklist & Calibration */}
@@ -225,6 +241,21 @@ export function SetupCalibrationView() {
           >
             Run 2s Motor Test
           </button>
+          <div className="pt-2 border-t border-slate-800 space-y-2">
+            <div className="text-[11px] text-slate-300 font-semibold">
+              All-at-Once ESC Calibration (Fixes Uneven M1–M4 PWM)
+            </div>
+            <p className="text-[10px] text-slate-400">
+              1. Remove propellers · 2. Click below (`ESC_CALIBRATION=3`) · 3. Unplug USB &amp; LiPo, then power LiPo to run ESC tones.
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleEscCalibration()}
+              className="w-full py-1.5 rounded-lg text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 cursor-pointer"
+            >
+              Arm ESC Calibration (ESC_CALIBRATION=3)
+            </button>
+          </div>
         </div>
 
         {/* Built-In Raspberry Pi 4 Camera Link & Live Video Preview */}

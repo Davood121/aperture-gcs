@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Camera } from "lucide-react";
 import { api, events, type Detection } from "../lib/ipc";
 
 export function VideoViewport({ active }: { active: boolean }) {
@@ -6,6 +7,16 @@ export function VideoViewport({ active }: { active: boolean }) {
   const [detections, setDetections] = useState<Detection[]>([]);
   const [resolution, setResolution] = useState<string>("WAITING RTP :5600");
   const [reconnecting, setReconnecting] = useState(false);
+
+  const handleSnapshot = () => {
+    const canvas = canvasRef.current;
+    if (!canvas || canvas.width === 0 || canvas.height === 0) return;
+    const url = canvas.toDataURL("image/png");
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `aperture-snapshot-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.png`;
+    a.click();
+  };
 
   const handleReconnect = async () => {
     setReconnecting(true);
@@ -79,6 +90,15 @@ export function VideoViewport({ active }: { active: boolean }) {
           <span className="text-[10px] font-mono text-emerald-300">
             {resolution} · {detections.length} OBJ
           </span>
+          <button
+            type="button"
+            onClick={handleSnapshot}
+            title="Save PNG snapshot from live video canvas"
+            className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/30 flex items-center gap-1 cursor-pointer"
+          >
+            <Camera className="w-3 h-3" />
+            Snapshot
+          </button>
           <button
             type="button"
             disabled={reconnecting}
