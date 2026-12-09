@@ -181,6 +181,7 @@ export interface ConfigManifest {
 export interface VideoFramePayload {
   width: number;
   height: number;
+  format?: "jpeg" | "rgba";
   data: string;
 }
 

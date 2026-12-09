@@ -22,6 +22,7 @@ pub struct RawVideoFrame {
 pub struct VideoFramePayload {
     pub width: u32,
     pub height: u32,
+    pub format: &'static str,
     pub data: String,
 }
 
@@ -82,9 +83,9 @@ impl VideoEngineState {
 
         let pipeline_str = format!(
             "udpsrc port={port} ! application/x-rtp,media=video,clock-rate=90000,encoding-name=H264,payload=96 \
-             ! rtpjitterbuffer latency=100 ! rtph264depay ! h264parse ! avdec_h264 \
-             ! videoconvert ! video/x-raw,format=RGBA \
-             ! appsink name=sink sync=false drop=true max-buffers=2"
+             ! rtpjitterbuffer latency=15 drop-on-latency=true ! rtph264depay ! h264parse ! avdec_h264 max-threads=2 ! tee name=t \
+             t. ! queue leaky=downstream max-size-buffers=1 ! videoconvert ! videoscale ! video/x-raw,width=800,height=600 ! jpegenc quality=72 ! appsink name=ui_sink sync=false drop=true max-buffers=1 \
+             t. ! queue leaky=downstream max-size-buffers=1 ! videoconvert ! videoscale ! video/x-raw,format=RGBA,width=640,height=480 ! appsink name=ai_sink sync=false drop=true max-buffers=1"
         );
 
         let element = gst::parse::launch(&pipeline_str)
@@ -93,12 +94,16 @@ impl VideoEngineState {
             .dynamic_cast::<gst::Pipeline>()
             .map_err(|_| "parsed element is not a GstPipeline".to_string())?;
 
-        let sink_el = pipeline
-            .by_name("sink")
-            .ok_or_else(|| "appsink 'sink' not found in pipeline".to_string())?;
-        let appsink = sink_el
+        let ui_sink = pipeline
+            .by_name("ui_sink")
+            .ok_or_else(|| "appsink 'ui_sink' not found in pipeline".to_string())?
             .dynamic_cast::<gst_app::AppSink>()
-            .map_err(|_| "sink element is not an AppSink".to_string())?;
+            .map_err(|_| "ui_sink element is not an AppSink".to_string())?;
+        let ai_sink = pipeline
+            .by_name("ai_sink")
+            .ok_or_else(|| "appsink 'ai_sink' not found in pipeline".to_string())?
+            .dynamic_cast::<gst_app::AppSink>()
+            .map_err(|_| "ai_sink element is not an AppSink".to_string())?;
 
         pipeline
             .set_state(gst::State::Playing)
@@ -111,49 +116,70 @@ impl VideoEngineState {
         }
 
         let frame_tx = self.frame_tx.clone();
+        let ai_stop = stop_flag.clone();
+        std::thread::spawn(move || {
+            while !ai_stop.load(Ordering::Relaxed) {
+                if let Some(sample) = ai_sink.try_pull_sample(gst::ClockTime::from_mseconds(80)) {
+                    let Some(caps) = sample.caps() else { continue };
+                    let Ok(info) = gst_video::VideoInfo::from_caps(caps) else {
+                        continue;
+                    };
+                    let Some(buffer) = sample.buffer() else {
+                        continue;
+                    };
+                    let Ok(map) = buffer.map_readable() else {
+                        continue;
+                    };
+                    let raw = Arc::new(RawVideoFrame {
+                        width: info.width(),
+                        height: info.height(),
+                        rgba: map.as_slice().to_vec(),
+                    });
+                    let _ = frame_tx.send(Some(raw));
+                } else if ai_sink.is_eos() {
+                    break;
+                }
+            }
+        });
+
         std::thread::spawn(move || {
             let mut last_emit = Instant::now() - Duration::from_millis(100);
-            let min_frame_interval = Duration::from_millis(33); // ~30 FPS cap
+            let min_frame_interval = Duration::from_millis(33); // ~30 FPS UI cap
 
             while !stop_flag.load(Ordering::Relaxed) {
-                match appsink.try_pull_sample(gst::ClockTime::from_mseconds(50)) {
+                match ui_sink.try_pull_sample(gst::ClockTime::from_mseconds(50)) {
                     Some(sample) => {
-                        let Some(caps) = sample.caps() else { continue };
-                        let Ok(info) = gst_video::VideoInfo::from_caps(caps) else {
+                        if last_emit.elapsed() < min_frame_interval {
                             continue;
-                        };
+                        }
                         let Some(buffer) = sample.buffer() else {
                             continue;
                         };
                         let Ok(map) = buffer.map_readable() else {
                             continue;
                         };
+                        let mut width = 800u32;
+                        let mut height = 600u32;
+                        if let Some(caps) = sample.caps() {
+                            if let Some(s) = caps.structure(0) {
+                                width = s.get::<i32>("width").unwrap_or(800) as u32;
+                                height = s.get::<i32>("height").unwrap_or(600) as u32;
+                            }
+                        }
 
-                        let width = info.width();
-                        let height = info.height();
-                        let rgba = map.as_slice().to_vec();
-
-                        let raw = Arc::new(RawVideoFrame {
+                        last_emit = Instant::now();
+                        let encoded =
+                            base64::engine::general_purpose::STANDARD.encode(map.as_slice());
+                        let payload = VideoFramePayload {
                             width,
                             height,
-                            rgba,
-                        });
-                        let _ = frame_tx.send(Some(raw.clone()));
-
-                        if last_emit.elapsed() >= min_frame_interval {
-                            last_emit = Instant::now();
-                            let encoded =
-                                base64::engine::general_purpose::STANDARD.encode(&raw.rgba);
-                            let payload = VideoFramePayload {
-                                width,
-                                height,
-                                data: encoded,
-                            };
-                            let _ = app.emit("video_frame", &payload);
-                        }
+                            format: "jpeg",
+                            data: encoded,
+                        };
+                        let _ = app.emit("video_frame", &payload);
                     }
                     None => {
-                        if appsink.is_eos() {
+                        if ui_sink.is_eos() {
                             break;
                         }
                     }

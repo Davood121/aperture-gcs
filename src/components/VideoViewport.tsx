@@ -122,6 +122,7 @@ export function VideoViewport({ active }: { active: boolean }) {
 
     let unlistenFrame: (() => void) | undefined;
     let unlistenDet: (() => void) | undefined;
+    let decoding = false;
 
     void events
       .onVideoFrame((frame) => {
@@ -134,6 +135,21 @@ export function VideoViewport({ active }: { active: boolean }) {
         }
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
+
+        if (frame.format === "jpeg") {
+          if (decoding) return;
+          decoding = true;
+          const img = new Image();
+          img.onload = () => {
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            decoding = false;
+          };
+          img.onerror = () => {
+            decoding = false;
+          };
+          img.src = `data:image/jpeg;base64,${frame.data}`;
+          return;
+        }
 
         const binary = atob(frame.data);
         const bytes = new Uint8ClampedArray(binary.length);
