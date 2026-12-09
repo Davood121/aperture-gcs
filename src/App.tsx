@@ -13,6 +13,7 @@ import { ParametersView } from "./components/ParametersView";
 import { ReplayConsoleView } from "./components/ReplayConsoleView";
 import { SensorsView } from "./components/SensorsView";
 import { SetupCalibrationView } from "./components/SetupCalibrationView";
+import { AiAnalystView } from "./components/AiAnalystView";
 
 const SituationMap = lazy(() =>
   import("./components/SituationMap").then((module) => ({
@@ -79,6 +80,7 @@ function App() {
       else if (e.key === "3") st.setActiveTab("parameters");
       else if (e.key === "4") st.setActiveTab("replay");
       else if (e.key === "5") st.setActiveTab("setup");
+      else if (e.key === "6") st.setActiveTab("ai");
       else if (e.key === "v" || e.key === "V") st.toggleVoice();
       else if (e.key === "i" || e.key === "I") st.setDrawerOpen(!st.drawerOpen);
     };
@@ -116,6 +118,7 @@ function App() {
           </>
         )}
         {activeTab === "sensors" && <SensorsView />}
+        {activeTab === "ai" && <AiAnalystView />}
         {activeTab === "parameters" && <ParametersView />}
         {activeTab === "replay" && <ReplayConsoleView />}
         {activeTab === "setup" && <SetupCalibrationView />}

@@ -13,8 +13,14 @@ import {
   type VehicleTelemetry,
   type Waypoint,
 } from "../lib/ipc";
+import {
+  analyzeVehicleTelemetry,
+  formatIstNow,
+  type AiHeadsUp,
+  type AiReportEntry,
+} from "../lib/aiFlightAnalyst";
 
-export type WorkspaceTab = "tactical" | "sensors" | "parameters" | "replay" | "setup";
+export type WorkspaceTab = "tactical" | "sensors" | "ai" | "parameters" | "replay" | "setup";
 export type MapTool = "select" | "waypoint" | "survey" | "fly_here" | "measure" | "set_gcs" | "geofence";
 export type BasemapMode = "hybrid" | "dark" | "satellite" | "offline" | "grid";
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "timed_out";
@@ -80,6 +86,13 @@ interface GcsState {
   surveySpacingM: number;
   surveyAngleDeg: number;
   surveySpeedMs: number;
+  aiMonitoring: boolean;
+  aiLiveSummary: string;
+  aiHealthScore: number;
+  aiHeadsUps: AiHeadsUp[];
+  aiReportEntries: AiReportEntry[];
+  aiLastEvalMs: number;
+  aiLastCodeMs: Record<string, number>;
   missionUploadProgress: {
     uploading: boolean;
     systemId: number | null;
@@ -95,6 +108,8 @@ interface GcsState {
   setActiveMissionId: (id: string | null) => void;
   setDefaultAltitudeM: (alt: number) => void;
   toggleVoice: () => void;
+  toggleAiMonitoring: () => void;
+  clearAiReport: () => void;
   setSurveyConfig: (cfg: { spacingM?: number; angleDeg?: number; speedMs?: number }) => void;
   importWplMission: (name: string, text: string) => Promise<void>;
   initFromBackend: () => Promise<void>;
@@ -170,6 +185,13 @@ export const useGcsStore = create<GcsState>((set, get) => ({
   surveySpacingM: 35,
   surveyAngleDeg: 0,
   surveySpeedMs: 8,
+  aiMonitoring: true,
+  aiLiveSummary: "Waiting for telemetry link...",
+  aiHealthScore: 100,
+  aiHeadsUps: [],
+  aiReportEntries: [],
+  aiLastEvalMs: 0,
+  aiLastCodeMs: {},
   missionUploadProgress: {
     uploading: false,
     systemId: null,
@@ -191,6 +213,10 @@ export const useGcsStore = create<GcsState>((set, get) => ({
       if (next) speakCallout("Voice callouts enabled", true);
       return { voiceEnabled: next };
     }),
+  toggleAiMonitoring: () =>
+    set((state) => ({ aiMonitoring: !state.aiMonitoring })),
+  clearAiReport: () =>
+    set({ aiHeadsUps: [], aiReportEntries: [], aiLastCodeMs: {} }),
   setSurveyConfig: (cfg) =>
     set((state) => ({
       surveySpacingM:
@@ -643,14 +669,107 @@ export const useGcsStore = create<GcsState>((set, get) => ({
 
   applyTelemetrySnapshot: (snapshot) =>
     set((state) => {
-      if (state.voiceEnabled) {
-        const prevV = state.liveVehicles.find((v) => v.id === state.selectedVehicleId);
-        const currV = snapshot.vehicles.find((v) => v.id === state.selectedVehicleId);
-        if (prevV && currV) {
-          if (prevV.armed !== currV.armed) {
-            speakCallout(currV.armed ? "Vehicle armed" : "Vehicle disarmed", true);
-          } else if (prevV.flight_mode !== currV.flight_mode) {
-            speakCallout(`Mode ${currV.flight_mode}`, true);
+      const prevV = state.liveVehicles.find((v) => v.id === state.selectedVehicleId);
+      const currV =
+        snapshot.vehicles.find((v) => v.id === state.selectedVehicleId) ??
+        snapshot.vehicles[0];
+
+      if (state.voiceEnabled && prevV && currV) {
+        if (prevV.armed !== currV.armed) {
+          speakCallout(currV.armed ? "Vehicle armed" : "Vehicle disarmed", true);
+        } else if (prevV.flight_mode !== currV.flight_mode) {
+          speakCallout(`Mode ${currV.flight_mode}`, true);
+        }
+      }
+
+      let nextAiSummary = state.aiLiveSummary;
+      let nextAiHealth = state.aiHealthScore;
+      let nextAiHeadsUps = state.aiHeadsUps;
+      let nextAiReport = state.aiReportEntries;
+      let nextAiLastEval = state.aiLastEvalMs;
+      let nextAiCodeMs = state.aiLastCodeMs;
+      let nextWarningToasts = state.warningToasts;
+      let nextCriticalAlerts = state.criticalAlerts;
+
+      if (state.aiMonitoring && currV) {
+        const nowMs = Date.now();
+        const analysis = analyzeVehicleTelemetry(currV, prevV);
+        nextAiSummary = analysis.situationSummary;
+        nextAiHealth = analysis.healthScore;
+
+        const istNow = formatIstNow();
+        if (analysis.phaseChanged || nowMs - state.aiLastEvalMs >= 10_000) {
+          nextAiLastEval = nowMs;
+          const entry: AiReportEntry = {
+            id: `${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+            timestampIst: istNow,
+            sysId: currV.id,
+            lat: currV.lat,
+            lon: currV.lon,
+            altM: currV.alt_relative,
+            speedMs: currV.groundspeed,
+            mode: currV.flight_mode,
+            armed: currV.armed,
+            summary: analysis.situationSummary,
+            kind: analysis.phaseChanged ? "phase" : "location",
+          };
+          nextAiReport = [entry, ...nextAiReport].slice(0, 200);
+        }
+
+        if (analysis.headsUps.length > 0) {
+          const updatedCodeMap = { ...nextAiCodeMs };
+          const newAlerts: AiHeadsUp[] = [];
+          for (const h of analysis.headsUps) {
+            const lastSeen = updatedCodeMap[h.code] ?? 0;
+            if (nowMs - lastSeen >= 20_000) {
+              updatedCodeMap[h.code] = nowMs;
+              const hu: AiHeadsUp = {
+                ...h,
+                id: `${nowMs}-${h.code}`,
+                timestampIst: istNow,
+              };
+              newAlerts.push(hu);
+            }
+          }
+          if (newAlerts.length > 0) {
+            nextAiCodeMs = updatedCodeMap;
+            nextAiHeadsUps = [...newAlerts, ...nextAiHeadsUps].slice(0, 50);
+            const huReportEntries: AiReportEntry[] = newAlerts.map((h) => ({
+              id: `rep-${h.id}`,
+              timestampIst: h.timestampIst,
+              sysId: h.sysId,
+              lat: currV.lat,
+              lon: currV.lon,
+              altM: currV.alt_relative,
+              speedMs: currV.groundspeed,
+              mode: currV.flight_mode,
+              armed: currV.armed,
+              summary: `HEADS UP [${h.severity.toUpperCase()}]: ${h.title} — ${h.action}`,
+              kind: "heads_up",
+            }));
+            nextAiReport = [...huReportEntries, ...nextAiReport].slice(0, 200);
+
+            const top = newAlerts[0];
+            if (state.voiceEnabled) {
+              speakCallout(`Heads up. ${top.title}`, true);
+            }
+            const alertPayload: AlertRaisedPayload = {
+              id: top.id,
+              timestamp: istNow,
+              severity: top.severity === "critical" ? "Critical" : "Warning",
+              message: `AI HEADS UP: ${top.title} — ${top.action}`,
+            };
+            if (top.severity === "critical") {
+              nextCriticalAlerts = [
+                alertPayload,
+                ...nextCriticalAlerts.filter((a) => a.message !== alertPayload.message),
+              ].slice(0, 5);
+            } else {
+              nextWarningToasts = [
+                alertPayload,
+                ...nextWarningToasts.filter((a) => a.message !== alertPayload.message),
+              ].slice(0, 4);
+            }
           }
         }
       }
@@ -698,6 +817,14 @@ export const useGcsStore = create<GcsState>((set, get) => ({
         activeAlerts: snapshot.active_alerts,
         vehicleTrails: nextTrails,
         telemetryHistory: nextHistory,
+        aiLiveSummary: nextAiSummary,
+        aiHealthScore: nextAiHealth,
+        aiHeadsUps: nextAiHeadsUps,
+        aiReportEntries: nextAiReport,
+        aiLastEvalMs: nextAiLastEval,
+        aiLastCodeMs: nextAiCodeMs,
+        warningToasts: nextWarningToasts,
+        criticalAlerts: nextCriticalAlerts,
         connectionStatus:
           snapshot.vehicles.length === 0
             ? (state.activeConnections.length > 0 ? "timed_out" : state.connectionStatus)

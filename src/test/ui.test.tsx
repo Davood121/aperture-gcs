@@ -8,6 +8,7 @@ import { SensorsView } from "../components/SensorsView";
 import { ReplayConsoleView } from "../components/ReplayConsoleView";
 import { SetupCalibrationView } from "../components/SetupCalibrationView";
 import { LicenseModal } from "../components/LicenseModal";
+import { AiAnalystView } from "../components/AiAnalystView";
 import { useGcsStore } from "../store/gcsStore";
 
 describe("Aperture GCS Commercial UI Suite", () => {
@@ -275,5 +276,101 @@ describe("Aperture GCS Commercial UI Suite", () => {
     expect(imported.waypoints.length).toBe(2);
     expect(imported.waypoints[0].alt_relative).toBe(35);
     expect(imported.waypoints[1].alt_relative).toBe(45);
+  });
+
+  it("runs continuous AI Flight Guardian diagnostics and raises mid-way error heads-ups", () => {
+    useGcsStore.setState({
+      aiMonitoring: true,
+      aiHeadsUps: [],
+      aiReportEntries: [],
+      aiLastCodeMs: {},
+      aiLastEvalMs: 0,
+    });
+    useGcsStore.getState().applyTelemetrySnapshot({
+      timestamp: new Date().toISOString(),
+      link_quality: 95,
+      active_alerts: [],
+      vehicles: [
+        {
+          id: 1,
+          flight_mode: "AUTO",
+          armed: true,
+          alt_relative: 28.5,
+          alt_msl: 60.0,
+          lat: 14.042,
+          lon: 80.049,
+          home_lat: 14.041,
+          home_lon: 80.048,
+          groundspeed: 7.4,
+          roll: 2,
+          pitch: -1,
+          yaw: 120,
+          battery_voltage: 10.6,
+          battery_remaining: 14,
+          fix_type: 3,
+          satellites: 11,
+          ekf_healthy: true,
+          vibe_x: 12,
+          vibe_y: 14,
+          vibe_z: 68,
+          motor_outputs: [1520, 1510, 1530, 1500, 0, 0, 0, 0],
+          mission_seq: 3,
+          mission_reached: 2,
+          sensors: {
+            sensors_present: 0,
+            sensors_enabled: 0,
+            sensors_health: 0,
+            cpu_load_pct: 32,
+            battery_current_a: 12,
+            drop_rate_comm_pct: 0,
+            accel_x_mg: 0,
+            accel_y_mg: 0,
+            accel_z_mg: -1000,
+            gyro_x_mrad: 0,
+            gyro_y_mrad: 0,
+            gyro_z_mrad: 0,
+            mag_x_mgauss: 300,
+            mag_y_mgauss: 0,
+            mag_z_mgauss: 100,
+            imu_temp_c: 40,
+            press_abs_hpa: 1013,
+            press_diff_hpa: 0,
+            baro_temp_c: 42,
+            airspeed_ms: 7.5,
+            climb_ms: 0.2,
+            throttle_pct: 55,
+            gps_hdop: 1.0,
+            gps_vdop: 1.2,
+            rangefinder_m: 28.5,
+            flow_x: 0,
+            flow_y: 0,
+            flow_quality: 0,
+            ekf_vel_var: 0.01,
+            ekf_pos_h_var: 0.01,
+            ekf_pos_v_var: 0.01,
+            ekf_compass_var: 0.01,
+            vibe_clipping: [0, 0, 12],
+            rc_channels: [1500, 1500, 1500, 1500, 1000, 1000, 1000, 1000],
+            speed_3d_ms: 7.4,
+            baro_alt_m: 28.5,
+            agl_height_m: 28.5,
+            fc_freemem_kb: 54,
+            fc_brkval_kb: 0,
+          },
+        },
+      ] as never,
+    });
+
+    const st = useGcsStore.getState();
+    expect(st.aiHeadsUps.length).toBeGreaterThanOrEqual(2);
+    expect(st.aiHealthScore).toBeLessThan(60);
+    expect(st.aiReportEntries.length).toBeGreaterThanOrEqual(1);
+    expect(st.aiLiveSummary).toContain("Executing AUTO mission (WP #3)");
+
+    render(<AiAnalystView />);
+    expect(screen.getByText(/AI Flight Guardian/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Export Live AI Report/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Any Mid-Way Errors\?/i }));
+    expect(screen.getByText(/Detected .* mid-way heads-up/i)).toBeInTheDocument();
   });
 });
