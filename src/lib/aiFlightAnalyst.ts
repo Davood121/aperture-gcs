@@ -1,4 +1,4 @@
-import type { SensorSuite, VehicleTelemetry } from "./ipc";
+import type { SensorSuite, VehicleTelemetry, Waypoint } from "./ipc";
 
 export interface AiHeadsUp {
   id: string;
@@ -335,4 +335,76 @@ export function buildLiveAiReportHtml(
   </table>
 </body>
 </html>`;
+}
+
+export function generateAiMissionWaypoints(
+  prompt: string,
+  centerLat: number,
+  centerLon: number
+): { name: string; task: "Survey"; waypoints: Waypoint[] } {
+  const lower = prompt.toLowerCase();
+  const altMatch = lower.match(/(?:at|alt|altitude)\s*(\d+)\s*m|(\d+)\s*m\s*alt/);
+  const alt = Math.max(5, Math.min(200, Number(altMatch?.[1] ?? altMatch?.[2] ?? 30)));
+  const sizeMatch = lower.match(/(\d+)\s*m\s*(?:box|square|survey|grid|orbit|circle|radius|area)?/);
+  const spanM = Math.max(20, Math.min(500, Number(sizeMatch?.[1] ?? 60)));
+  const halfM = spanM / 2;
+  const cosLat = Math.max(0.1, Math.cos((centerLat * Math.PI) / 180));
+
+  const toWps = (offsets: [number, number][], cmds?: string[]): Waypoint[] =>
+    offsets.map(([northM, eastM], idx) => ({
+      seq: idx,
+      lat: centerLat + northM / 111111,
+      lon: centerLon + eastM / (111111 * cosLat),
+      alt_relative: alt,
+      speed_ms: 8,
+      loiter_sec: 0,
+      command: cmds?.[idx] ?? "WAYPOINT",
+    }));
+
+  if (lower.includes("orbit") || lower.includes("circle")) {
+    const pts: [number, number][] = [];
+    for (let i = 0; i < 8; i++) {
+      const th = (i / 8) * Math.PI * 2;
+      pts.push([Math.sin(th) * spanM, Math.cos(th) * spanM]);
+    }
+    return {
+      name: `AI Orbit ${spanM}m @ ${alt}m`,
+      task: "Survey",
+      waypoints: toWps(pts),
+    };
+  }
+
+  if (lower.includes("survey") || lower.includes("grid")) {
+    const step = spanM / 3;
+    const pts: [number, number][] = [
+      [-halfM, -halfM],
+      [halfM, -halfM],
+      [halfM, -halfM + step],
+      [-halfM, -halfM + step],
+      [-halfM, halfM - step],
+      [halfM, halfM - step],
+      [halfM, halfM],
+      [-halfM, halfM],
+    ];
+    return {
+      name: `AI Survey ${spanM}m @ ${alt}m`,
+      task: "Survey",
+      waypoints: toWps(pts),
+    };
+  }
+
+  return {
+    name: `AI Box Recon ${spanM}m @ ${alt}m`,
+    task: "Survey",
+    waypoints: toWps(
+      [
+        [-halfM, -halfM],
+        [halfM, -halfM],
+        [halfM, halfM],
+        [-halfM, halfM],
+        [0, 0],
+      ],
+      ["TAKEOFF", "WAYPOINT", "WAYPOINT", "WAYPOINT", "RTL"]
+    ),
+  };
 }

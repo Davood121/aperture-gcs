@@ -169,9 +169,9 @@ describe("Aperture GCS Commercial UI Suite", () => {
     expect(screen.getByRole("button", { name: /Enable Joystick Override/i })).toBeInTheDocument();
   });
 
-  it("renders LicenseModal v1.1.0 and activates evaluation key", () => {
+  it("renders LicenseModal v1.2.0 and activates evaluation key", () => {
     render(<LicenseModal open={true} onClose={() => {}} />);
-    expect(screen.getByText(/Aperture GCS PRO · v1\.1\.0/i)).toBeInTheDocument();
+    expect(screen.getByText(/Aperture GCS PRO · v1\.2\.0/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Activate Evaluation Key/i }));
     expect(screen.getByText(/LICENSED PRO/i)).toBeInTheDocument();
   });
@@ -372,5 +372,22 @@ describe("Aperture GCS Commercial UI Suite", () => {
     expect(screen.getByRole("button", { name: /Export Live AI Report/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Any Mid-Way Errors\?/i }));
     expect(screen.getByText(/Detected .* mid-way heads-up/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Generate Mission/i })).toBeInTheDocument();
+  });
+
+  it("renders v1.2.0 Calibration Wizards, STATUSTEXT console, and Multi-Series Telemetry Plot", async () => {
+    render(<SetupCalibrationView />);
+    expect(screen.getByRole("button", { name: /Calibrate Radio Sticks/i })).toBeInTheDocument();
+    expect(screen.getByText(/Stick Mode/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Calibrate Accelerometer/i }));
+    expect(screen.getByText(/6-Axis Accel Wizard · Step 1\/6/i)).toBeInTheDocument();
+
+    cleanup();
+    render(<InspectionDrawer />);
+    expect(screen.getByText(/FC Messages \/ Pre-Arm \(STATUSTEXT\)/i)).toBeInTheDocument();
+
+    cleanup();
+    render(<SensorsView />);
+    expect(screen.getByText(/Live Multi-Series Telemetry & PID Tuning Plot/i)).toBeInTheDocument();
   });
 });

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, Cpu, Gauge, Video, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
-import { api, events, type VehicleTelemetry } from "../lib/ipc";
+import { api, events, type StatusLogEntry, type VehicleTelemetry } from "../lib/ipc";
 import { useGcsStore, type TelemetryHistoryPoint } from "../store/gcsStore";
 import { VideoViewport } from "./VideoViewport";
 
@@ -322,24 +322,28 @@ export function InspectionDrawer() {
     missions,
     activeMissionId,
     selectedVehicleId,
+    selectedWaypointSeq,
     drawerOpen,
     configManifest,
     telemetryHistory,
     setDrawerOpen,
     generateConfigBaseline,
     armWithFeasibilityCheck,
+    updateWaypointInActiveMission,
   } = useGcsStore(
     useShallow((s) => ({
       liveVehicles: s.liveVehicles,
       missions: s.missions,
       activeMissionId: s.activeMissionId,
       selectedVehicleId: s.selectedVehicleId,
+      selectedWaypointSeq: s.selectedWaypointSeq,
       drawerOpen: s.drawerOpen,
       configManifest: s.configManifest,
       telemetryHistory: s.telemetryHistory,
       setDrawerOpen: s.setDrawerOpen,
       generateConfigBaseline: s.generateConfigBaseline,
       armWithFeasibilityCheck: s.armWithFeasibilityCheck,
+      updateWaypointInActiveMission: s.updateWaypointInActiveMission,
     }))
   );
 
@@ -348,6 +352,24 @@ export function InspectionDrawer() {
   const userToggledOffRef = useRef(false);
   const [gimbalPitch, setGimbalPitch] = useState(-30);
   const [selectedMode, setSelectedMode] = useState("GUIDED");
+  const [statusLogs, setStatusLogs] = useState<StatusLogEntry[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const pollLogs = () => {
+      void api.getStatusLogs(selectedVehicleId).then((logs) => {
+        if (!cancelled && Array.isArray(logs)) {
+          setStatusLogs(logs.slice(-8).reverse());
+        }
+      });
+    };
+    pollLogs();
+    const timer = window.setInterval(pollLogs, 1200);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [selectedVehicleId]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -688,6 +710,103 @@ export function InspectionDrawer() {
       </div>
 
       <EscBars motorOutputs={telemetry.motor_outputs} />
+
+      {/* Selected Waypoint Command Editor */}
+      {(() => {
+        const activeMission = missions.find((m) => m.id === activeMissionId) ?? missions[0];
+        const wp = activeMission?.waypoints.find((w) => w.seq === selectedWaypointSeq);
+        if (!wp) return null;
+        return (
+          <div className="rounded-xl bg-slate-900/80 border border-cyan-500/35 p-3 space-y-2 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-cyan-300">
+                WP #{wp.seq + 1} Command &amp; Params
+              </span>
+              <span className="text-[10px] font-mono text-slate-400">
+                {wp.lat.toFixed(5)}, {wp.lon.toFixed(5)}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+              <label className="flex flex-col gap-0.5 text-slate-400">
+                <span>Action</span>
+                <select
+                  aria-label="Waypoint Command"
+                  value={wp.command ?? "WAYPOINT"}
+                  onChange={(e) =>
+                    void updateWaypointInActiveMission(wp.seq, { command: e.target.value })
+                  }
+                  className="px-1.5 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-cyan-200"
+                >
+                  {["WAYPOINT", "TAKEOFF", "LOITER_TURNS", "LOITER_TIME", "ROI", "LAND", "RTL"].map(
+                    (c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    )
+                  )}
+                </select>
+              </label>
+              <label className="flex flex-col gap-0.5 text-slate-400">
+                <span>Alt (m)</span>
+                <input
+                  type="number"
+                  value={wp.alt_relative}
+                  onChange={(e) =>
+                    void updateWaypointInActiveMission(wp.seq, {
+                      alt_relative: Number.parseFloat(e.target.value) || 20,
+                    })
+                  }
+                  className="px-1.5 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5 text-slate-400">
+                <span>Loiter / Param1</span>
+                <input
+                  type="number"
+                  value={wp.loiter_sec ?? 0}
+                  onChange={(e) =>
+                    void updateWaypointInActiveMission(wp.seq, {
+                      loiter_sec: Number.parseFloat(e.target.value) || 0,
+                    })
+                  }
+                  className="px-1.5 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100"
+                />
+              </label>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Live FC STATUSTEXT & Pre-Arm Blocker Console */}
+      <div className="rounded-xl bg-slate-900/80 border border-cyan-500/25 p-3 space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-amber-300">
+            FC Messages / Pre-Arm (STATUSTEXT)
+          </span>
+          <span className="text-[9px] font-mono text-slate-500">{statusLogs.length}</span>
+        </div>
+        <div className="max-h-28 overflow-y-auto space-y-1 font-mono text-[10px]">
+          {statusLogs.length === 0 ? (
+            <div className="text-slate-500">No STATUSTEXT messages received yet.</div>
+          ) : (
+            statusLogs.map((l, idx) => (
+              <div
+                key={`${l.timestamp}-${idx}`}
+                className={`px-2 py-1 rounded border ${
+                  l.text.toLowerCase().includes("prearm") ||
+                  l.severity.includes("ERROR") ||
+                  l.severity.includes("CRITICAL")
+                    ? "bg-rose-950/40 border-rose-500/35 text-rose-200"
+                    : "bg-slate-950/70 border-slate-800 text-slate-300"
+                }`}
+              >
+                <span className="text-slate-500 mr-1.5">[{l.timestamp}]</span>
+                {l.text}
+              </div>
+            ))
+          )}
+        </div>
+      </div>
 
       <div className="rounded-xl bg-slate-900/80 backdrop-blur-md border border-cyan-500/30 p-3 space-y-2 shadow-[0_0_10px_rgba(0,255,255,0.2)]">
         <div className="flex items-center justify-between">

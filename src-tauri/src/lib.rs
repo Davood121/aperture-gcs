@@ -1177,6 +1177,7 @@ mod sitl_tests {
                 alt_relative: 20.0,
                 speed_ms: Some(5.0),
                 loiter_sec: None,
+                command: None,
             }],
             completion_percent: 0.0,
             constraints: MissionConstraints {
@@ -1396,10 +1397,10 @@ mod sitl_tests {
         // B: 4-waypoint square (~55m side at 20m relative alt)
         let d = 0.0005_f64;
         let waypoints = vec![
-            Waypoint { seq: 0, lat: home.0 + d, lon: home.1, alt_relative: 20.0, speed_ms: None, loiter_sec: None },
-            Waypoint { seq: 1, lat: home.0 + d, lon: home.1 + d, alt_relative: 20.0, speed_ms: None, loiter_sec: None },
-            Waypoint { seq: 2, lat: home.0, lon: home.1 + d, alt_relative: 20.0, speed_ms: None, loiter_sec: None },
-            Waypoint { seq: 3, lat: home.0, lon: home.1, alt_relative: 20.0, speed_ms: None, loiter_sec: None },
+            Waypoint { seq: 0, lat: home.0 + d, lon: home.1, alt_relative: 20.0, speed_ms: None, loiter_sec: None, command: None },
+            Waypoint { seq: 1, lat: home.0 + d, lon: home.1 + d, alt_relative: 20.0, speed_ms: None, loiter_sec: None, command: None },
+            Waypoint { seq: 2, lat: home.0, lon: home.1 + d, alt_relative: 20.0, speed_ms: None, loiter_sec: None, command: None },
+            Waypoint { seq: 3, lat: home.0, lon: home.1, alt_relative: 20.0, speed_ms: None, loiter_sec: None, command: None },
         ];
         println!("[CRITERION B] Built 4-waypoint square around ({:.6}, {:.6})", home.0, home.1);
 

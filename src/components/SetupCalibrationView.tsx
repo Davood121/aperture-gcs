@@ -26,6 +26,18 @@ export function SetupCalibrationView() {
   const [gamepadSticks, setGamepadSticks] = useState<[number, number, number, number]>([
     1500, 1500, 1000, 1500,
   ]);
+  const [joyMode, setJoyMode] = useState<"Mode2" | "Mode1">("Mode2");
+  const [joyDeadzonePct, setJoyDeadzonePct] = useState(6);
+  const [joyReverse, setJoyReverse] = useState<[boolean, boolean, boolean, boolean]>([
+    false,
+    false,
+    false,
+    false,
+  ]);
+  const [accelStep, setAccelStep] = useState<number | null>(null);
+  const [rcCalActive, setRcCalActive] = useState(false);
+  const [rcMin, setRcMin] = useState<number[]>([1500, 1500, 1500, 1500]);
+  const [rcMax, setRcMax] = useState<number[]>([1500, 1500, 1500, 1500]);
 
   useEffect(() => {
     void api.getLocalIps().then((ips) => {
@@ -48,18 +60,30 @@ export function SetupCalibrationView() {
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      void api.getRcChannels(sysId).then(setRcChannels);
+      void api.getRcChannels(sysId).then((chs) => {
+        setRcChannels(chs);
+        if (rcCalActive) {
+          setRcMin((prev) => prev.map((v, i) => Math.min(v, chs[i] ?? v)));
+          setRcMax((prev) => prev.map((v, i) => Math.max(v, chs[i] ?? v)));
+        }
+      });
     }, 250);
     return () => window.clearInterval(timer);
-  }, [sysId]);
+  }, [sysId, rcCalActive]);
 
   useEffect(() => {
     if (!gamepadEnabled) {
       setGamepadName(null);
       return;
     }
-    const clampPwm = (norm: number) =>
-      Math.max(1000, Math.min(2000, Math.round(1500 + norm * 500)));
+    const dz = joyDeadzonePct / 100;
+    const shapeAxis = (raw: number, rev: boolean) => {
+      const signed = rev ? -raw : raw;
+      const dead = Math.abs(signed) < dz ? 0 : signed;
+      return Math.max(1000, Math.min(2000, Math.round(1500 + dead * 500)));
+    };
+    let lastBtns = [false, false, false, false];
+    const btnModes = ["LOITER", "ALT_HOLD", "LAND", "RTL"] as const;
 
     const poll = window.setInterval(() => {
       const pads = typeof navigator.getGamepads === "function" ? navigator.getGamepads() : [];
@@ -69,19 +93,30 @@ export function SetupCalibrationView() {
         return;
       }
       setGamepadName(gp.id.slice(0, 42));
-      const ch1 = clampPwm(gp.axes[0] ?? 0); // Roll
-      const ch2 = clampPwm(-(gp.axes[1] ?? 0)); // Pitch
-      const ch3 = clampPwm(-(gp.axes[3] ?? gp.axes[2] ?? 1)); // Throttle
-      const ch4 = clampPwm(gp.axes[2] ?? 0); // Yaw
+      const ch1 = shapeAxis(gp.axes[0] ?? 0, joyReverse[0]);
+      const ch2Raw = joyMode === "Mode2" ? -(gp.axes[1] ?? 0) : -(gp.axes[3] ?? 0);
+      const ch3Raw = joyMode === "Mode2" ? -(gp.axes[3] ?? gp.axes[2] ?? 1) : -(gp.axes[1] ?? 1);
+      const ch2 = shapeAxis(ch2Raw, joyReverse[1]);
+      const ch3 = shapeAxis(ch3Raw, joyReverse[2]);
+      const ch4 = shapeAxis(gp.axes[2] ?? 0, joyReverse[3]);
       setGamepadSticks([ch1, ch2, ch3, ch4]);
       void api.sendRcOverride(sysId, [ch1, ch2, ch3, ch4, 0, 0, 0, 0]);
+
+      btnModes.forEach((modeName, idx) => {
+        const pressed = Boolean(gp.buttons[idx]?.pressed);
+        if (pressed && !lastBtns[idx]) {
+          void api.setFlightMode(sysId, modeName);
+          setFeedback(`Joystick Button ${idx + 1} triggered ${modeName} mode`);
+        }
+        lastBtns[idx] = pressed;
+      });
     }, 50);
 
     return () => {
       window.clearInterval(poll);
       void api.sendRcOverride(sysId, [0, 0, 0, 0, 0, 0, 0, 0]);
     };
-  }, [gamepadEnabled, sysId]);
+  }, [gamepadEnabled, sysId, joyDeadzonePct, joyMode, joyReverse]);
 
   const runCal = async (sensor: string) => {
     setFeedback(null);
@@ -191,13 +226,101 @@ export function SetupCalibrationView() {
               <button
                 key={c.id}
                 type="button"
-                onClick={() => void runCal(c.id)}
+                onClick={() => {
+                  if (c.id === "accel") setAccelStep(0);
+                  void runCal(c.id);
+                }}
                 className="py-2.5 px-3 rounded-xl text-xs font-semibold bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/35 cursor-pointer"
               >
                 {c.label}
               </button>
             ))}
           </div>
+
+          {/* 6-Axis Accelerometer Wizard */}
+          {accelStep !== null && (
+            <div className="rounded-xl bg-slate-900 border border-cyan-500/35 p-3 space-y-2 text-xs">
+              <div className="flex items-center justify-between font-semibold text-cyan-300">
+                <span>
+                  6-Axis Accel Wizard · Step {accelStep + 1}/6
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAccelStep(null)}
+                  className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+              <p className="text-slate-200 font-mono">
+                {
+                  [
+                    "Place vehicle LEVEL on flat surface",
+                    "Place vehicle on its LEFT side",
+                    "Place vehicle on its RIGHT side",
+                    "Point vehicle NOSE DOWN",
+                    "Point vehicle NOSE UP",
+                    "Place vehicle UPSIDE DOWN (Back)",
+                  ][accelStep]
+                }
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  if (accelStep < 5) setAccelStep(accelStep + 1);
+                  else {
+                    setAccelStep(null);
+                    setFeedback("6-Axis Accelerometer Calibration Wizard completed.");
+                  }
+                }}
+                className="w-full py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold cursor-pointer"
+              >
+                {accelStep < 5 ? "Confirm Orientation & Next Step" : "Finish Accel Calibration"}
+              </button>
+            </div>
+          )}
+
+          {/* Radio Stick Min/Max Calibration */}
+          <div className="rounded-xl bg-slate-900/75 border border-slate-800 p-2.5 flex items-center justify-between gap-2 text-xs">
+            <span className="text-slate-300">RC Radio Range Wizard</span>
+            <button
+              type="button"
+              onClick={() => {
+                if (!rcCalActive) {
+                  setRcMin(rcChannels.slice(0, 4));
+                  setRcMax(rcChannels.slice(0, 4));
+                  setRcCalActive(true);
+                  setFeedback("Move all RC sticks to extreme corners, then click Save RC Calibration.");
+                } else {
+                  setRcCalActive(false);
+                  void Promise.all([
+                    api.setVehicleParameter(sysId, "RC1_MIN", rcMin[0]),
+                    api.setVehicleParameter(sysId, "RC1_MAX", rcMax[0]),
+                    api.setVehicleParameter(sysId, "RC2_MIN", rcMin[1]),
+                    api.setVehicleParameter(sysId, "RC2_MAX", rcMax[1]),
+                    api.setVehicleParameter(sysId, "RC3_MIN", rcMin[2]),
+                    api.setVehicleParameter(sysId, "RC3_MAX", rcMax[2]),
+                    api.setVehicleParameter(sysId, "RC4_MIN", rcMin[3]),
+                    api.setVehicleParameter(sysId, "RC4_MAX", rcMax[3]),
+                  ])
+                    .then(() =>
+                      setFeedback(
+                        `Saved RC1–4 Min [${rcMin.join(",")}] / Max [${rcMax.join(",")}] to SYSID ${sysId}.`
+                      )
+                    )
+                    .catch((e) => setFeedback(String(e)));
+                }
+              }}
+              className={`px-3 py-1 rounded-lg font-semibold border cursor-pointer ${
+                rcCalActive
+                  ? "bg-emerald-500/20 text-emerald-200 border-emerald-500/45"
+                  : "bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700"
+              }`}
+            >
+              {rcCalActive ? "Save RC Calibration" : "Calibrate Radio Sticks"}
+            </button>
+          </div>
+
           {feedback && (
             <div className="rounded-lg bg-slate-900 border border-cyan-500/35 px-3 py-2 text-xs font-mono text-cyan-200">
               {feedback}
@@ -357,6 +480,53 @@ export function SetupCalibrationView() {
               </button>
             </div>
           </div>
+          <div className="flex items-center gap-4 flex-wrap text-[11px] bg-slate-950/60 border border-slate-800 rounded-lg px-3 py-2">
+            <label className="flex items-center gap-1.5 text-slate-300">
+              <span>Stick Mode</span>
+              <select
+                value={joyMode}
+                onChange={(e) => setJoyMode(e.target.value as "Mode2" | "Mode1")}
+                className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-cyan-200 font-mono"
+              >
+                <option value="Mode2">Mode 2 (USA/IN)</option>
+                <option value="Mode1">Mode 1</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-1.5 text-slate-300">
+              <span>Deadzone {joyDeadzonePct}%</span>
+              <input
+                type="range"
+                min={0}
+                max={20}
+                value={joyDeadzonePct}
+                onChange={(e) => setJoyDeadzonePct(Number(e.target.value))}
+                className="w-24 accent-cyan-400"
+              />
+            </label>
+            <div className="flex items-center gap-2 text-slate-300">
+              {["Rev Roll", "Rev Pitch", "Rev Thr", "Rev Yaw"].map((lbl, idx) => (
+                <label key={lbl} className="flex items-center gap-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={joyReverse[idx]}
+                    onChange={() =>
+                      setJoyReverse((prev) => {
+                        const next = [...prev] as [boolean, boolean, boolean, boolean];
+                        next[idx] = !next[idx];
+                        return next;
+                      })
+                    }
+                    className="accent-cyan-400"
+                  />
+                  <span>{lbl}</span>
+                </label>
+              ))}
+            </div>
+            <span className="font-mono text-slate-400 ml-auto">
+              Btns: A=LOITER · B=ALT_HOLD · X=LAND · Y=RTL
+            </span>
+          </div>
+
           <div className="grid grid-cols-4 gap-3 text-xs">
             {[
               { label: "CH1 Roll", val: gamepadSticks[0] },

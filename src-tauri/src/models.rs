@@ -51,6 +51,8 @@ pub struct Waypoint {
     pub alt_relative: f32,
     pub speed_ms: Option<f32>,
     pub loiter_sec: Option<f32>,
+    #[serde(default)]
+    pub command: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

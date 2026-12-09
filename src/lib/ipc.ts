@@ -38,6 +38,7 @@ export interface Waypoint {
   alt_relative: number;
   speed_ms: number | null;
   loiter_sec: number | null;
+  command?: string | null;
 }
 
 export interface MissionConstraints {

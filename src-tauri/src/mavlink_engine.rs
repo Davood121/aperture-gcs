@@ -870,21 +870,32 @@ fn build_mavlink_mission_items(
     waypoints
         .iter()
         .enumerate()
-        .map(|(idx, wp)| MISSION_ITEM_INT_DATA {
-            target_system: system_id,
-            target_component: 1,
-            seq: idx as u16,
-            frame: MavCoordFrame::MAV_FRAME_GLOBAL_RELATIVE_ALT,
-            command: MavCmd::MAV_CMD_NAV_WAYPOINT,
-            current: if idx == 0 { 1 } else { 0 },
-            autocontinue: 1,
-            param1: wp.loiter_sec.unwrap_or(0.0),
-            param2: 2.0,
-            param3: 0.0,
-            param4: 0.0,
-            x: (wp.lat * 1e7) as i32,
-            y: (wp.lon * 1e7) as i32,
-            z: wp.alt_relative,
+        .map(|(idx, wp)| {
+            let cmd = match wp.command.as_deref() {
+                Some("TAKEOFF") => MavCmd::MAV_CMD_NAV_TAKEOFF,
+                Some("LOITER_TURNS") => MavCmd::MAV_CMD_NAV_LOITER_TURNS,
+                Some("LOITER_TIME") => MavCmd::MAV_CMD_NAV_LOITER_TIME,
+                Some("ROI") => MavCmd::MAV_CMD_DO_SET_ROI_LOCATION,
+                Some("LAND") => MavCmd::MAV_CMD_NAV_LAND,
+                Some("RTL") => MavCmd::MAV_CMD_NAV_RETURN_TO_LAUNCH,
+                _ => MavCmd::MAV_CMD_NAV_WAYPOINT,
+            };
+            MISSION_ITEM_INT_DATA {
+                target_system: system_id,
+                target_component: 1,
+                seq: idx as u16,
+                frame: MavCoordFrame::MAV_FRAME_GLOBAL_RELATIVE_ALT,
+                command: cmd,
+                current: if idx == 0 { 1 } else { 0 },
+                autocontinue: 1,
+                param1: wp.loiter_sec.unwrap_or(0.0),
+                param2: 2.0,
+                param3: 0.0,
+                param4: 0.0,
+                x: (wp.lat * 1e7) as i32,
+                y: (wp.lon * 1e7) as i32,
+                z: wp.alt_relative,
+            }
         })
         .collect()
 }
@@ -1105,6 +1116,15 @@ pub async fn download_mission_handshake(
                             } else {
                                 None
                             },
+                            command: Some(match item.command {
+                                MavCmd::MAV_CMD_NAV_TAKEOFF => "TAKEOFF",
+                                MavCmd::MAV_CMD_NAV_LOITER_TURNS => "LOITER_TURNS",
+                                MavCmd::MAV_CMD_NAV_LOITER_TIME => "LOITER_TIME",
+                                MavCmd::MAV_CMD_DO_SET_ROI_LOCATION => "ROI",
+                                MavCmd::MAV_CMD_NAV_LAND => "LAND",
+                                MavCmd::MAV_CMD_NAV_RETURN_TO_LAUNCH => "RTL",
+                                _ => "WAYPOINT",
+                            }.to_string()),
                         });
                     }
                     break;

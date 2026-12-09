@@ -110,6 +110,7 @@ interface GcsState {
   toggleVoice: () => void;
   toggleAiMonitoring: () => void;
   clearAiReport: () => void;
+  saveGeneratedMission: (name: string, task: "Survey", waypoints: Waypoint[]) => Promise<void>;
   setSurveyConfig: (cfg: { spacingM?: number; angleDeg?: number; speedMs?: number }) => void;
   importWplMission: (name: string, text: string) => Promise<void>;
   initFromBackend: () => Promise<void>;
@@ -217,6 +218,27 @@ export const useGcsStore = create<GcsState>((set, get) => ({
     set((state) => ({ aiMonitoring: !state.aiMonitoring })),
   clearAiReport: () =>
     set({ aiHeadsUps: [], aiReportEntries: [], aiLastCodeMs: {} }),
+  saveGeneratedMission: async (name, task, waypoints) => {
+    const mission: MissionCard = {
+      id: crypto.randomUUID(),
+      name,
+      assigned_vehicles: [get().selectedVehicleId],
+      task,
+      waypoints,
+      completion_percent: 0,
+      constraints: {
+        min_battery_reserve: 20,
+        max_link_latency_ms: 500,
+        airspace_authorization: "APPROVED",
+        geofence_id: null,
+      },
+    };
+    await api.saveMission(mission);
+    set((state) => ({
+      missions: [mission, ...state.missions],
+      activeMissionId: mission.id,
+    }));
+  },
   setSurveyConfig: (cfg) =>
     set((state) => ({
       surveySpacingM:

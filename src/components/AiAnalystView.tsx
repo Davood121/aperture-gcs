@@ -14,6 +14,7 @@ import { useShallow } from "zustand/react/shallow";
 import {
   answerAiQuestion,
   buildLiveAiReportHtml,
+  generateAiMissionWaypoints,
 } from "../lib/aiFlightAnalyst";
 import { useGcsStore } from "../store/gcsStore";
 
@@ -28,6 +29,7 @@ export function AiAnalystView() {
     aiReportEntries,
     toggleAiMonitoring,
     clearAiReport,
+    saveGeneratedMission,
   } = useGcsStore(
     useShallow((s) => ({
       liveVehicles: s.liveVehicles,
@@ -39,12 +41,22 @@ export function AiAnalystView() {
       aiReportEntries: s.aiReportEntries,
       toggleAiMonitoring: s.toggleAiMonitoring,
       clearAiReport: s.clearAiReport,
+      saveGeneratedMission: s.saveGeneratedMission,
     }))
   );
 
   const vehicle =
     liveVehicles.find((v) => v.id === selectedVehicleId) ?? liveVehicles[0];
   const [question, setQuestion] = useState("");
+  const [missionPrompt, setMissionPrompt] = useState("Fly a 60m survey grid at 35m altitude");
+  const [missionStatus, setMissionStatus] = useState<string | null>(null);
+  const [geminiKey, setGeminiKey] = useState<string>(() => {
+    try {
+      return localStorage.getItem("aperture_gemini_key") ?? "";
+    } catch {
+      return "";
+    }
+  });
   const [answer, setAnswer] = useState<string>(() =>
     answerAiQuestion("status", vehicle, aiHeadsUps, aiReportEntries)
   );
@@ -52,8 +64,46 @@ export function AiAnalystView() {
   const ask = (q: string) => {
     const trimmed = q.trim();
     if (!trimmed) return;
-    setAnswer(answerAiQuestion(trimmed, vehicle, aiHeadsUps, aiReportEntries));
+    const localAns = answerAiQuestion(trimmed, vehicle, aiHeadsUps, aiReportEntries);
+    setAnswer(localAns);
     setQuestion("");
+
+    if (geminiKey.trim().length > 10 && typeof fetch === "function") {
+      const ctx = `Telemetry Summary: ${aiLiveSummary}. Heads-Ups: ${aiHeadsUps.map((h) => h.title).join("; ") || "None"}. User question: ${trimmed}`;
+      void fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(geminiKey.trim())}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: `You are Aperture GCS Flight AI. Be concise. ${ctx}` }] }],
+          }),
+        }
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          const cloudText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (typeof cloudText === "string" && cloudText.trim()) {
+            setAnswer(`${cloudText.trim()}\n\n[Local Telemetry]: ${localAns}`);
+          }
+        })
+        .catch(() => {
+          // Keep local offline answer
+        });
+    }
+  };
+
+  const handleGenerateMission = () => {
+    const lat = vehicle && Math.abs(vehicle.lat) > 0.001 ? vehicle.lat : 14.0416;
+    const lon = vehicle && Math.abs(vehicle.lon) > 0.001 ? vehicle.lon : 80.0491;
+    const plan = generateAiMissionWaypoints(missionPrompt, lat, lon);
+    void saveGeneratedMission(plan.name, plan.task, plan.waypoints)
+      .then(() =>
+        setMissionStatus(
+          `Generated "${plan.name}" with ${plan.waypoints.length} waypoints in Mission Rail.`
+        )
+      )
+      .catch((e) => setMissionStatus(String(e)));
   };
 
   const handleExportReport = () => {
@@ -190,6 +240,48 @@ export function AiAnalystView() {
         <div className="rounded-lg bg-slate-950/85 border border-slate-800 p-3 text-xs font-mono text-emerald-200 whitespace-pre-wrap">
           {answer}
         </div>
+      </div>
+
+      {/* AI Mission Generator & Optional Cloud LLM Key */}
+      <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-4 space-y-2.5">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
+            AI Natural-Language Mission Generator (Offline + Optional Gemini)
+          </span>
+          <input
+            type="password"
+            value={geminiKey}
+            onChange={(e) => {
+              setGeminiKey(e.target.value);
+              try {
+                localStorage.setItem("aperture_gemini_key", e.target.value);
+              } catch {
+                // ignore
+              }
+            }}
+            placeholder="Optional Gemini API Key (offline AI works without key)"
+            className="w-72 px-2.5 py-1 rounded bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-200 focus:outline-none focus:border-cyan-400"
+          />
+        </div>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={missionPrompt}
+            onChange={(e) => setMissionPrompt(e.target.value)}
+            placeholder='e.g. "Fly a 60m survey grid at 35m altitude" or "80m orbit at 25m"'
+            className="flex-1 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100 focus:outline-none focus:border-cyan-400"
+          />
+          <button
+            type="button"
+            onClick={handleGenerateMission}
+            className="px-4 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-500/40 text-xs font-semibold cursor-pointer"
+          >
+            Generate Mission
+          </button>
+        </div>
+        {missionStatus && (
+          <div className="text-[11px] font-mono text-cyan-200">{missionStatus}</div>
+        )}
       </div>
 
       {/* Heads-Up Alerts + Live Report Timeline */}

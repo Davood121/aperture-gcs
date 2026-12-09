@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   BatteryCharging,
   Compass,
@@ -101,18 +102,22 @@ function sensorStatus(
 }
 
 export function SensorsView() {
-  const { liveVehicles, selectedVehicleId, connected, linkQuality } = useGcsStore(
-    useShallow((s) => ({
-      liveVehicles: s.liveVehicles,
-      selectedVehicleId: s.selectedVehicleId,
-      connected: s.connected,
-      linkQuality: s.linkQuality,
-    }))
-  );
+  const { liveVehicles, selectedVehicleId, connected, linkQuality, telemetryHistory } =
+    useGcsStore(
+      useShallow((s) => ({
+        liveVehicles: s.liveVehicles,
+        selectedVehicleId: s.selectedVehicleId,
+        connected: s.connected,
+        linkQuality: s.linkQuality,
+        telemetryHistory: s.telemetryHistory,
+      }))
+    );
 
+  const [showSeries, setShowSeries] = useState({ alt: true, bat: true, vibe: true });
   const vehicle =
     liveVehicles.find((v) => v.id === selectedVehicleId) ?? liveVehicles[0] ?? null;
   const s = vehicle?.sensors ?? EMPTY_SENSORS;
+  const hist = telemetryHistory[vehicle?.id ?? selectedVehicleId] ?? [];
 
   return (
     <div className="flex-1 min-w-0 h-full overflow-y-auto bg-[#060b14] p-5 space-y-4">
@@ -481,6 +486,58 @@ export function SensorsView() {
           })()}
         </section>
       </div>
+
+      {/* Live Multi-Series Telemetry & PID Tuning Oscilloscope */}
+      <section className="rounded-xl bg-slate-900/75 border border-cyan-500/25 p-4 space-y-2.5">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-cyan-300 flex items-center gap-1.5">
+            <Gauge className="w-3.5 h-3.5" />
+            Live Multi-Series Telemetry &amp; PID Tuning Plot ({hist.length} samples)
+          </div>
+          <div className="flex items-center gap-3 text-[11px] font-mono">
+            {(
+              [
+                { key: "alt", label: "ALT (m)", color: "#22d3ee" },
+                { key: "bat", label: "BAT (V)", color: "#fbbf24" },
+                { key: "vibe", label: "VIBE (m/s²)", color: "#34d399" },
+              ] as const
+            ).map((item) => (
+              <label key={item.key} className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showSeries[item.key]}
+                  onChange={() =>
+                    setShowSeries((prev) => ({ ...prev, [item.key]: !prev[item.key] }))
+                  }
+                  className="accent-cyan-400"
+                />
+                <span style={{ color: item.color }}>{item.label}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+        <svg viewBox="0 0 600 110" className="w-full h-28 bg-slate-950/85 rounded-lg border border-slate-800">
+          {[27, 55, 82].map((y) => (
+            <line key={y} x1="0" y1={y} x2="600" y2={y} stroke="rgba(148,163,184,0.12)" />
+          ))}
+          {(["alt", "bat", "vibe"] as const).map((k) => {
+            if (!showSeries[k] || hist.length < 2) return null;
+            const vals = hist.map((pt) => pt[k]);
+            const min = Math.min(...vals);
+            const max = Math.max(...vals);
+            const span = Math.max(0.5, max - min);
+            const pts = vals
+              .map((v, i) => {
+                const x = (i / (vals.length - 1)) * 592 + 4;
+                const y = 100 - ((v - min) / span) * 86;
+                return `${x.toFixed(1)},${y.toFixed(1)}`;
+              })
+              .join(" ");
+            const color = k === "alt" ? "#22d3ee" : k === "bat" ? "#fbbf24" : "#34d399";
+            return <polyline key={k} fill="none" stroke={color} strokeWidth="2" points={pts} />;
+          })}
+        </svg>
+      </section>
     </div>
   );
 }
