@@ -130,9 +130,9 @@ export function TopRibbon() {
   const fixLabel = activeVehicle ? fixTypeLabel(activeVehicle.fix_type) : "NO FIX";
 
   return (
-    <header className="h-14 shrink-0 border-b border-cyan-500/20 bg-gradient-to-r from-[#050a14] via-[#081224] to-[#050a14] backdrop-blur-xl px-3 flex items-center justify-between gap-2 z-20 shadow-[0_4px_24px_rgba(0,0,0,0.45)] overflow-hidden">
-      <div className="flex items-center gap-2.5 shrink-0">
-        <div className="flex items-center gap-2 shrink-0">
+    <header className="h-14 w-full max-w-full shrink-0 border-b border-cyan-500/20 bg-gradient-to-r from-[#050a14] via-[#081224] to-[#050a14] backdrop-blur-xl px-2 flex items-center justify-between gap-1.5 z-20 shadow-[0_4px_24px_rgba(0,0,0,0.45)] overflow-hidden">
+      <div className="flex items-center gap-1.5 min-w-0 shrink">
+        <div className="flex items-center gap-1.5 shrink-0">
           <div className="relative flex items-center justify-center w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-400/40 shadow-[0_0_12px_rgba(34,211,238,0.22)]">
             <Radar className="w-4 h-4 text-cyan-300" />
             <span
@@ -145,14 +145,14 @@ export function TopRibbon() {
               }`}
             />
           </div>
-          <div className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="text-xs font-bold tracking-[0.2em] text-slate-100 uppercase">
+          <div className="flex items-center gap-1 whitespace-nowrap">
+            <span className="hidden min-[1440px]:inline text-xs font-bold tracking-[0.18em] text-slate-100 uppercase">
               Aperture GCS
             </span>
             <button
               type="button"
               onClick={() => window.dispatchEvent(new CustomEvent("aperture-open-license"))}
-              title="License & Software Updates (v1.0.0)"
+              title="License & Software Updates"
               className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 cursor-pointer"
             >
               PRO
@@ -170,15 +170,15 @@ export function TopRibbon() {
               { id: "sensors", label: "Sensors", Icon: Cpu },
               { id: "ai", label: aiHeadsUpsCount > 0 ? `AI (${aiHeadsUpsCount})` : "AI", Icon: Bot },
               { id: "parameters", label: "Params", Icon: Sliders },
-              { id: "replay", label: "Replay & Logs", Icon: Activity },
-              { id: "setup", label: "Setup & Cal", Icon: Wrench },
+              { id: "replay", label: "Replay", Icon: Activity },
+              { id: "setup", label: "Setup", Icon: Wrench },
             ] as { id: WorkspaceTab; label: string; Icon: typeof Compass }[]
           ).map(({ id, label, Icon }) => (
             <button
               key={id}
               type="button"
               onClick={() => setActiveTab(id)}
-              className={`px-2 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-all cursor-pointer ${
+              className={`px-1.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-all cursor-pointer ${
                 activeTab === id
                   ? "bg-gradient-to-r from-cyan-500 to-sky-400 text-slate-950 shadow-[0_0_12px_rgba(34,211,238,0.35)]"
                   : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/70"
@@ -225,9 +225,9 @@ export function TopRibbon() {
       </div>
 
       {/* Live Telemetry Badges */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-1 min-w-0 shrink">
         <span
-          className={`px-2 py-1 rounded-md text-[11px] font-mono font-semibold border flex items-center gap-1.5 whitespace-nowrap ${
+          className={`px-1.5 py-1 rounded-md text-[10px] font-mono font-semibold border flex items-center gap-1 whitespace-nowrap ${
             connectionStatus === "connected" && linkQuality > 0
               ? "bg-emerald-500/15 text-emerald-200 border-emerald-400/50 shadow-[0_0_10px_rgba(16,185,129,0.22)]"
               : connectionStatus === "connecting"
@@ -238,7 +238,7 @@ export function TopRibbon() {
           }`}
           title={connectionError ?? connectionStatus.replace("_", " ").toUpperCase()}
         >
-          <Radio className="w-3.5 h-3.5" />
+          <Radio className="w-3 h-3" />
           {connectionStatus === "connecting"
             ? "LINK CONNECTING"
             : connectionStatus === "timed_out"
@@ -247,12 +247,12 @@ export function TopRibbon() {
                 ? `LINK ${Math.round(linkQuality)} Hz`
                 : "LINK OFFLINE"}
         </span>
-        <span className="px-2 py-1 rounded-md text-[11px] font-mono font-semibold bg-cyan-500/15 text-cyan-200 border border-cyan-400/40 flex items-center gap-1.5 whitespace-nowrap">
-          <Satellite className="w-3.5 h-3.5" />
-          {fixLabel} · {sats} SAT
+        <span className="px-1.5 py-1 rounded-md text-[10px] font-mono font-semibold bg-cyan-500/15 text-cyan-200 border border-cyan-400/40 flex items-center gap-1 whitespace-nowrap">
+          <Satellite className="w-3 h-3" />
+          {fixLabel}·{sats}
         </span>
-        <span className="px-2 py-1 rounded-md text-[11px] font-mono font-semibold bg-amber-500/15 text-amber-200 border border-amber-400/40 flex items-center gap-1.5 whitespace-nowrap">
-          <BatteryCharging className="w-3.5 h-3.5" />
+        <span className="px-1.5 py-1 rounded-md text-[10px] font-mono font-semibold bg-amber-500/15 text-amber-200 border border-amber-400/40 flex items-center gap-1 whitespace-nowrap">
+          <BatteryCharging className="w-3 h-3" />
           {batteryPct}% ({batteryVolts}V)
         </span>
         <span
@@ -267,7 +267,7 @@ export function TopRibbon() {
         </span>
         <span
           title={activeAlerts.map((a) => a.message).join("\n")}
-          className={`px-2 py-1 rounded-md text-[11px] font-mono font-medium border flex items-center gap-1.5 whitespace-nowrap ${
+          className={`px-1.5 py-1 rounded-md text-[10px] font-mono font-medium border flex items-center gap-1 whitespace-nowrap ${
             criticalAlert
               ? "bg-rose-500/20 text-rose-200 border-rose-500/50 animate-pulse"
               : activeAlerts.length > 0
@@ -275,13 +275,13 @@ export function TopRibbon() {
                 : "bg-slate-900 text-slate-400 border-slate-800"
           }`}
         >
-          <Bell className="w-3.5 h-3.5" />
+          <Bell className="w-3 h-3" />
           {criticalAlert ? criticalAlert.message : `${activeAlerts.length}`}
         </span>
       </div>
 
       {/* Right Controls & IST Clock */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-1 shrink-0">
         {liveVehicles.length > 0 && (
           <select
             aria-label="Active Vehicle Switcher"
@@ -312,37 +312,37 @@ export function TopRibbon() {
         <button
           type="button"
           onClick={() => void toggleEmcon()}
-          className={`px-2.5 py-1.5 rounded-md text-[11px] font-bold tracking-wider border flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+          className={`px-2 py-1 rounded-md text-[10px] font-bold tracking-wider border flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
             emconActive
               ? "bg-rose-600 text-white border-rose-400 animate-pulse"
               : "bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700"
           }`}
         >
-          <ShieldAlert className="w-3.5 h-3.5" />
+          <ShieldAlert className="w-3 h-3" />
           EMCON {emconActive ? "ON" : "OFF"}
         </button>
         <button
           type="button"
           onClick={() => setConnectionModalOpen(true)}
-          className="px-2.5 py-1.5 rounded-md text-[11px] font-semibold bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/40 flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer shadow-[0_0_12px_rgba(34,211,238,0.18)]"
+          className="px-2 py-1 rounded-md text-[10px] font-semibold bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/40 flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer shadow-[0_0_12px_rgba(34,211,238,0.18)]"
         >
-          <Link2 className="w-3.5 h-3.5" />
-          {connected ? connectionLabel.replace(/^serial:/, "") : "Connect Link"}
+          <Link2 className="w-3 h-3" />
+          {connected ? connectionLabel.replace(/^serial:/, "") : "Connect"}
         </button>
         {connected && (
           <button
             type="button"
             onClick={() => void disconnectLink()}
-            className="px-2.5 py-1.5 rounded-md text-[11px] font-medium bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/35 whitespace-nowrap transition-colors cursor-pointer"
+            className="px-2 py-1 rounded-md text-[10px] font-medium bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/35 whitespace-nowrap transition-colors cursor-pointer"
           >
-            Drop All
+            Drop
           </button>
         )}
         <button
           type="button"
           onClick={() => setDrawerOpen(!drawerOpen)}
           title={drawerOpen ? "Hide Inspector" : "Show Inspector"}
-          className="px-2 py-1.5 rounded-md text-[11px] font-medium bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700/80 flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+          className="px-1.5 py-1 rounded-md text-[10px] font-medium bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700/80 flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer"
         >
           {drawerOpen ? (
             <PanelRightClose className="w-3.5 h-3.5 text-cyan-300" />
@@ -353,9 +353,9 @@ export function TopRibbon() {
         </button>
         <div
           title="Indian Standard Time (UTC+05:30)"
-          className="font-mono text-[11px] tracking-wider text-cyan-200 bg-slate-900/90 border border-slate-800 px-2.5 py-1.5 rounded-md flex items-center gap-1.5 whitespace-nowrap"
+          className="font-mono text-[10px] tracking-wider text-cyan-200 bg-slate-900/90 border border-slate-800 px-2 py-1 rounded-md flex items-center gap-1 whitespace-nowrap"
         >
-          <Clock className="w-3.5 h-3.5 text-cyan-400" />
+          <Clock className="w-3 h-3 text-cyan-400" />
           {istTime}
         </div>
       </div>

@@ -437,7 +437,7 @@ export function InspectionDrawer() {
   };
 
   return (
-    <aside className="w-88 shrink-0 border-l border-cyan-500/20 bg-slate-950/80 backdrop-blur-xl p-3 flex flex-col gap-2.5 z-20 overflow-y-auto">
+    <aside className="w-80 xl:w-88 shrink-0 border-l border-cyan-500/20 bg-slate-950/80 backdrop-blur-xl p-3 flex flex-col gap-2.5 z-20 overflow-y-auto">
       <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
         <div>
           <div className="flex items-center gap-2">
