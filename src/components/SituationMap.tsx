@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   Box,
   Crosshair,
+  Download,
   Grid,
   LocateFixed,
   MapPin,
@@ -434,6 +435,7 @@ export function SituationMap() {
   const [followDroneMe, setFollowDroneMe] = useState(false);
   const [isGcsPinned, setIsGcsPinned] = useState(false);
   const [is3dView, setIs3dView] = useState(false);
+  const [cachingOffline, setCachingOffline] = useState(false);
   const [gotoQuery, setGotoQuery] = useState("");
   const [gotoBusy, setGotoBusy] = useState(false);
   const [cursorCoords, setCursorCoords] = useState<{ lat: number; lon: number } | null>(null);
@@ -639,6 +641,57 @@ export function SituationMap() {
       setFlyFeedback(`CENTERED -> APER-${String(target.id).padStart(2, "0")}`);
     } else {
       setFlyFeedback("No live drone GPS fix");
+    }
+  };
+
+  const handleCacheOfflineRegion = async () => {
+    const map = mapRef.current;
+    if (!map || cachingOffline) return;
+    setCachingOffline(true);
+    try {
+      const center = map.getCenter();
+      const lon2tile = (lon: number, z: number) =>
+        Math.floor(((lon + 180) / 360) * Math.pow(2, z));
+      const lat2tile = (lat: number, z: number) =>
+        Math.floor(
+          ((1 -
+            Math.log(
+              Math.tan((lat * Math.PI) / 180) + 1 / Math.cos((lat * Math.PI) / 180)
+            ) /
+              Math.PI) /
+            2) *
+            Math.pow(2, z)
+        );
+      const jobs: { z: number; x: number; y: number }[] = [];
+      for (const z of [12, 13, 14]) {
+        const cx = lon2tile(center.lng, z);
+        const cy = lat2tile(center.lat, z);
+        const r = z === 14 ? 2 : 1;
+        for (let dx = -r; dx <= r; dx++) {
+          for (let dy = -r; dy <= r; dy++) {
+            jobs.push({ z, x: cx + dx, y: cy + dy });
+          }
+        }
+      }
+      const useSat = basemapMode === "satellite" || basemapMode === "hybrid";
+      let saved = 0;
+      for (const t of jobs) {
+        setFlyFeedback(`Caching offline tiles ${saved}/${jobs.length}...`);
+        const url = useSat
+          ? `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${t.z}/${t.y}/${t.x}`
+          : `https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${t.z}/${t.y}/${t.x}`;
+        const res = await fetch(url);
+        if (res.ok) {
+          const buf = new Uint8Array(await res.arrayBuffer());
+          await api.saveOfflineTile(t.z, t.x, t.y, Array.from(buf));
+          saved++;
+        }
+      }
+      setFlyFeedback(`Cached ${saved} tiles for OFFLINE mode`);
+    } catch (err) {
+      setFlyFeedback(`Offline cache error: ${String(err)}`);
+    } finally {
+      setCachingOffline(false);
     }
   };
 
@@ -1406,6 +1459,16 @@ export function SituationMap() {
           >
             <Box className="w-3 h-3" />
             3D
+          </button>
+          <button
+            type="button"
+            disabled={cachingOffline}
+            onClick={() => void handleCacheOfflineRegion()}
+            title="Download current map region (z12-14) for Offline flight"
+            className="px-2 py-1 rounded-lg text-[10px] font-mono uppercase flex items-center gap-1 text-emerald-300 hover:bg-slate-800 border border-emerald-500/30 disabled:opacity-50 cursor-pointer"
+          >
+            <Download className="w-3 h-3" />
+            {cachingOffline ? "..." : "Cache"}
           </button>
         </div>
       </div>

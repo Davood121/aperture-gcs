@@ -61,6 +61,7 @@ interface GcsState {
   defaultAltitudeM: number;
   selectedWaypointSeq: number | null;
   geofencePoints: [number, number][];
+  aiDetectionLog: { timestamp: string; label: string; confidence: number }[];
   missionUploadProgress: {
     uploading: boolean;
     systemId: number | null;
@@ -91,6 +92,7 @@ interface GcsState {
   setSelectedWaypointSeq: (seq: number | null) => void;
   addGeofencePoint: (lat: number, lon: number) => void;
   clearGeofencePoints: () => void;
+  appendAiDetections: (dets: { class: string; confidence: number }[]) => void;
   generateSurveyGridAt: (centerLat: number, centerLon: number) => Promise<void>;
   clearMissionWaypoints: (missionId: string) => Promise<void>;
   uploadMissionToVehicle: (systemId: number, missionId: string) => Promise<void>;
@@ -142,6 +144,7 @@ export const useGcsStore = create<GcsState>((set, get) => ({
   defaultAltitudeM: 30,
   selectedWaypointSeq: null,
   geofencePoints: [],
+  aiDetectionLog: [],
   missionUploadProgress: {
     uploading: false,
     systemId: null,
@@ -333,6 +336,21 @@ export const useGcsStore = create<GcsState>((set, get) => ({
     set((state) => ({ geofencePoints: [...state.geofencePoints, [lat, lon]] })),
 
   clearGeofencePoints: () => set({ geofencePoints: [] }),
+
+  appendAiDetections: (dets) => {
+    if (dets.length === 0) return;
+    const timestamp = new Date().toISOString().slice(11, 19);
+    set((state) => ({
+      aiDetectionLog: [
+        ...dets.map((d) => ({
+          timestamp,
+          label: d.class,
+          confidence: d.confidence,
+        })),
+        ...state.aiDetectionLog,
+      ].slice(0, 200),
+    }));
+  },
 
   generateSurveyGridAt: async (centerLat, centerLon) => {
     let target = get().missions.find((m) => m.id === get().activeMissionId);

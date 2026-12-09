@@ -271,6 +271,8 @@ export const api = {
   stopVideoStream: (): Promise<void> =>
     invoke<void>("stop_video_stream"),
   getLocalIps: (): Promise<string[]> => invoke<string[]>("get_local_ips"),
+  saveOfflineTile: (z: number, x: number, y: number, bytes: number[]): Promise<void> =>
+    invoke<void>("save_offline_tile", { z, x, y, bytes }),
   toggleEmcon: (active: boolean): Promise<boolean> =>
     invoke<boolean>("toggle_emcon", { active }),
   getEmconStatus: (): Promise<boolean> =>

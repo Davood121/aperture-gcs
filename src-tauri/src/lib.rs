@@ -185,6 +185,11 @@ async fn return_to_launch(
 }
 
 #[tauri::command]
+fn save_offline_tile(z: u32, x: u32, y: u32, bytes: Vec<u8>) -> Result<(), String> {
+    map_server::save_cached_tile(z, x, y, &bytes)
+}
+
+#[tauri::command]
 fn get_local_ips() -> Vec<String> {
     let mut ips = Vec::new();
     if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
@@ -548,6 +553,7 @@ pub fn run() {
             start_video_stream,
             stop_video_stream,
             get_local_ips,
+            save_offline_tile,
             check_airspace_cmd,
             get_remote_id_status,
             get_nfz_zones,

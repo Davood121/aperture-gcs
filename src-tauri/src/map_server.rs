@@ -5,6 +5,59 @@ use rusqlite::{Connection, OpenFlags, params};
 use tauri::http::{Request, Response, StatusCode};
 
 static MBTILES_CONN: std::sync::OnceLock<Mutex<Option<Connection>>> = std::sync::OnceLock::new();
+static CACHE_CONN: std::sync::OnceLock<Mutex<Option<Connection>>> = std::sync::OnceLock::new();
+
+fn resolve_cache_mbtiles_path() -> PathBuf {
+    let base = dirs_next_documents().unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("ApertureGCS").join("Maps");
+    let _ = std::fs::create_dir_all(&dir);
+    dir.join("offline_cache.mbtiles")
+}
+
+fn dirs_next_documents() -> Option<PathBuf> {
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        return Some(PathBuf::from(profile).join("Documents"));
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        return Some(PathBuf::from(home).join("Documents"));
+    }
+    None
+}
+
+fn get_cache_connection() -> &'static Mutex<Option<Connection>> {
+    CACHE_CONN.get_or_init(|| {
+        let path = resolve_cache_mbtiles_path();
+        let conn = Connection::open(path).ok().map(|c| {
+            let _ = c.execute_batch(
+                "CREATE TABLE IF NOT EXISTS tiles (
+                    zoom_level INTEGER,
+                    tile_column INTEGER,
+                    tile_row INTEGER,
+                    tile_data BLOB,
+                    PRIMARY KEY (zoom_level, tile_column, tile_row)
+                );",
+            );
+            c
+        });
+        Mutex::new(conn)
+    })
+}
+
+pub fn save_cached_tile(z: u32, x: u32, y: u32, bytes: &[u8]) -> Result<(), String> {
+    let tms_y = (1u32.checked_shl(z).ok_or("zoom overflow")?)
+        .saturating_sub(1)
+        .saturating_sub(y);
+    let guard = get_cache_connection()
+        .lock()
+        .map_err(|_| "cache lock poisoned".to_string())?;
+    let conn = guard.as_ref().ok_or("offline cache db unavailable")?;
+    conn.execute(
+        "INSERT OR REPLACE INTO tiles (zoom_level, tile_column, tile_row, tile_data) VALUES (?1, ?2, ?3, ?4)",
+        params![z, x, tms_y, bytes],
+    )
+    .map_err(|e| format!("failed to save tile: {e}"))?;
+    Ok(())
+}
 
 fn resolve_mbtiles_path() -> PathBuf {
     let mut candidates = vec![
@@ -34,6 +87,17 @@ fn get_connection() -> &'static Mutex<Option<Connection>> {
 
 pub fn query_mbtile(z: u32, x: u32, y: u32) -> Option<Vec<u8>> {
     let tms_y = (1u32.checked_shl(z)?).saturating_sub(1).saturating_sub(y);
+    if let Ok(cache_guard) = get_cache_connection().lock() {
+        if let Some(cache_conn) = cache_guard.as_ref() {
+            if let Ok(bytes) = cache_conn.query_row(
+                "SELECT tile_data FROM tiles WHERE zoom_level = ?1 AND tile_column = ?2 AND tile_row = ?3",
+                params![z, x, tms_y],
+                |row| row.get::<_, Vec<u8>>(0),
+            ) {
+                return Some(bytes);
+            }
+        }
+    }
     let guard = get_connection().lock().ok()?;
     let conn = guard.as_ref()?;
     conn.query_row(

@@ -19,6 +19,7 @@ export function ReplayConsoleView() {
   const telemetryHistory = useGcsStore((s) => s.telemetryHistory);
   const liveVehicles = useGcsStore((s) => s.liveVehicles);
   const activeAlerts = useGcsStore((s) => s.activeAlerts);
+  const aiDetectionLog = useGcsStore((s) => s.aiDetectionLog);
 
   const [logs, setLogs] = useState<TlogFileEntry[]>([]);
   const [speed, setSpeed] = useState(1);
@@ -74,6 +75,13 @@ export function ReplayConsoleView() {
     statusMsgs.forEach((m) => {
       rows.push(`"${m.timestamp}","${m.severity}","${m.text.replace(/"/g, '""')}"`);
     });
+    if (aiDetectionLog.length > 0) {
+      rows.push("");
+      rows.push("ai_timestamp,class,confidence");
+      aiDetectionLog.forEach((d) => {
+        rows.push(`"${d.timestamp}","${d.label}",${d.confidence.toFixed(3)}`);
+      });
+    }
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
     triggerDownload(`aperture-flight-report-${stamp}.csv`, rows.join("\n"), "text/csv");
     setReplayMsg(`Exported CSV report (${history.length} telemetry samples, ${statusMsgs.length} logs).`);
@@ -101,6 +109,8 @@ th,td{border-bottom:1px solid #1e293b;padding:8px;text-align:left}</style></head
 </div>
 <h2>Active Alerts (${activeAlerts.length})</h2>
 <ul>${activeAlerts.map((a) => `<li>[${a.severity}] ${a.message}</li>`).join("") || "<li>None</li>"}</ul>
+<h2>AI Detections (${aiDetectionLog.length})</h2>
+<ul>${aiDetectionLog.slice(0, 30).map((d) => `<li>[${d.timestamp}] ${d.label} (${(d.confidence * 100).toFixed(0)}%)</li>`).join("") || "<li>None</li>"}</ul>
 <h2>Autopilot Event Log (${statusMsgs.length})</h2>
 <table><thead><tr><th>Time</th><th>Severity</th><th>Message</th></tr></thead><tbody>
 ${statusMsgs.map((m) => `<tr><td>${m.timestamp}</td><td>${m.severity}</td><td>${m.text}</td></tr>`).join("")}
@@ -121,7 +131,7 @@ ${statusMsgs.map((m) => `<tr><td>${m.timestamp}</td><td>${m.severity}</td><td>${
             Flight Replay, Scrubber & Client Reports
           </h1>
           <p className="text-xs text-slate-400">
-            Session Samples: {history.length} · Logs: {statusMsgs.length} · Active Alerts: {activeAlerts.length}
+            Session Samples: {history.length} · Logs: {statusMsgs.length} · AI Detections: {aiDetectionLog.length} · Alerts: {activeAlerts.length}
           </p>
         </div>
         <div className="flex items-center gap-2">

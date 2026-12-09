@@ -7,6 +7,7 @@ import { SituationMap } from "../components/SituationMap";
 import { SensorsView } from "../components/SensorsView";
 import { ReplayConsoleView } from "../components/ReplayConsoleView";
 import { SetupCalibrationView } from "../components/SetupCalibrationView";
+import { LicenseModal } from "../components/LicenseModal";
 import { useGcsStore } from "../store/gcsStore";
 
 describe("Aperture GCS Commercial UI Suite", () => {
@@ -117,6 +118,7 @@ describe("Aperture GCS Commercial UI Suite", () => {
       "Sync→Drone",
       "GO",
       "3D",
+      "Cache",
     ]) {
       expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
     }
@@ -160,6 +162,14 @@ describe("Aperture GCS Commercial UI Suite", () => {
     expect(screen.getByLabelText("Pi Sensor FOV")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Copy 1-Line Pi Auto-Setup/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Snapshot/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Rec$/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Arm ESC Calibration/i })).toBeInTheDocument();
+  });
+
+  it("renders LicenseModal v1.0.0 and activates evaluation key", () => {
+    render(<LicenseModal open={true} onClose={() => {}} />);
+    expect(screen.getByText(/Aperture GCS PRO · v1\.0\.0/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Activate Evaluation Key/i }));
+    expect(screen.getByText(/LICENSED PRO/i)).toBeInTheDocument();
   });
 });

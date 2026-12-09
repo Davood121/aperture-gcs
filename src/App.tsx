@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import "./App.css";
 import { events } from "./lib/ipc";
 import { useGcsStore } from "./store/gcsStore";
@@ -7,6 +7,7 @@ import { MissionRail } from "./components/MissionRail";
 import { InspectionDrawer } from "./components/InspectionDrawer";
 import { ConnectionModal } from "./components/ConnectionModal";
 import { ConsequenceModal } from "./components/ConsequenceModal";
+import { LicenseModal } from "./components/LicenseModal";
 import { AlertBanner } from "./components/AlertBanner";
 import { ParametersView } from "./components/ParametersView";
 import { ReplayConsoleView } from "./components/ReplayConsoleView";
@@ -21,6 +22,7 @@ const SituationMap = lazy(() =>
 
 function App() {
   const activeTab = useGcsStore((s) => s.activeTab);
+  const [licenseOpen, setLicenseOpen] = useState(false);
   const initFromBackend = useGcsStore((s) => s.initFromBackend);
   const applyTelemetrySnapshot = useGcsStore((s) => s.applyTelemetrySnapshot);
   const pushRaisedAlert = useGcsStore((s) => s.pushRaisedAlert);
@@ -57,7 +59,11 @@ function App() {
         unlistenMissionProgress = fn;
       });
 
+    const onOpenLicense = () => setLicenseOpen(true);
+    window.addEventListener("aperture-open-license", onOpenLicense);
+
     return () => {
+      window.removeEventListener("aperture-open-license", onOpenLicense);
       if (unlistenTelemetry) unlistenTelemetry();
       if (unlistenAlerts) unlistenAlerts();
       if (unlistenMissionProgress) unlistenMissionProgress();
@@ -93,6 +99,7 @@ function App() {
       </div>
       <ConnectionModal />
       <ConsequenceModal />
+      <LicenseModal open={licenseOpen} onClose={() => setLicenseOpen(false)} />
     </div>
   );
 }

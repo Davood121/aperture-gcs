@@ -138,9 +138,14 @@ export function TopRibbon() {
             <span className="text-xs font-bold tracking-[0.2em] text-slate-100 uppercase">
               Aperture GCS
             </span>
-            <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent("aperture-open-license"))}
+              title="License & Software Updates (v1.0.0)"
+              className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 cursor-pointer"
+            >
               PRO
-            </span>
+            </button>
           </div>
         </div>
 

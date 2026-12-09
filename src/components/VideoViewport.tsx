@@ -1,12 +1,51 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera } from "lucide-react";
+import { Camera, Circle, Square } from "lucide-react";
 import { api, events, type Detection } from "../lib/ipc";
+import { useGcsStore } from "../store/gcsStore";
 
 export function VideoViewport({ active }: { active: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const appendAiDetections = useGcsStore((s) => s.appendAiDetections);
   const [detections, setDetections] = useState<Detection[]>([]);
   const [resolution, setResolution] = useState<string>("WAITING RTP :5600");
   const [reconnecting, setReconnecting] = useState(false);
+  const [recording, setRecording] = useState(false);
+
+  const handleToggleRecord = () => {
+    if (recording && recorderRef.current) {
+      recorderRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    const canvas = canvasRef.current;
+    if (!canvas || typeof canvas.captureStream !== "function" || typeof MediaRecorder === "undefined") {
+      return;
+    }
+    const stream = canvas.captureStream(30);
+    const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+      ? "video/webm;codecs=vp9"
+      : "video/webm";
+    const rec = new MediaRecorder(stream, { mimeType: mime });
+    chunksRef.current = [];
+    rec.ondataavailable = (e) => {
+      if (e.data.size > 0) chunksRef.current.push(e.data);
+    };
+    rec.onstop = () => {
+      const blob = new Blob(chunksRef.current, { type: "video/webm" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `aperture-video-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.webm`;
+      a.click();
+      URL.revokeObjectURL(url);
+      chunksRef.current = [];
+    };
+    rec.start();
+    recorderRef.current = rec;
+    setRecording(true);
+  };
 
   const handleSnapshot = () => {
     const canvas = canvasRef.current;
@@ -69,6 +108,9 @@ export function VideoViewport({ active }: { active: boolean }) {
     void events
       .onAiDetections((dets) => {
         setDetections(dets);
+        if (dets.length > 0) {
+          appendAiDetections(dets);
+        }
       })
       .then((fn) => {
         unlistenDet = fn;
@@ -90,6 +132,19 @@ export function VideoViewport({ active }: { active: boolean }) {
           <span className="text-[10px] font-mono text-emerald-300">
             {resolution} · {detections.length} OBJ
           </span>
+          <button
+            type="button"
+            onClick={handleToggleRecord}
+            title={recording ? "Stop & save .webm recording" : "Record live video (.webm)"}
+            className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold border flex items-center gap-1 cursor-pointer ${
+              recording
+                ? "bg-rose-600/90 text-white border-rose-400 animate-pulse"
+                : "bg-slate-800 hover:bg-slate-700 text-rose-300 border-rose-500/30"
+            }`}
+          >
+            {recording ? <Square className="w-2.5 h-2.5" /> : <Circle className="w-2.5 h-2.5 fill-current" />}
+            {recording ? "Stop Rec" : "Rec"}
+          </button>
           <button
             type="button"
             onClick={handleSnapshot}
