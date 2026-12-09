@@ -166,7 +166,7 @@ describe("Aperture GCS Commercial UI Suite", () => {
     expect(screen.getByRole("button", { name: /^Rec$/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Arm ESC Calibration/i })).toBeInTheDocument();
     expect(screen.getByText(/FPV Cam HUD/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Guide/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Guide$/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /1x/i })).toBeInTheDocument();
     expect(screen.getByText(/USB Gamepad \/ Joystick Flight Control/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Enable Joystick Override/i })).toBeInTheDocument();

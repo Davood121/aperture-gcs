@@ -1,5 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, Circle, Maximize2, Minimize2, Square } from "lucide-react";
+import {
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  BatteryCharging,
+  Camera,
+  Circle,
+  Compass,
+  Maximize2,
+  Minimize2,
+  Navigation,
+  Radio,
+  RefreshCw,
+  Satellite,
+  SlidersHorizontal,
+  Square,
+} from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { api, events, type Detection } from "../lib/ipc";
 import { useGcsStore } from "../store/gcsStore";
@@ -13,27 +28,44 @@ function formatRecDuration(seconds: number): string {
   return `${m}:${s}`;
 }
 
+function haversineDistM(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  if (!lat1 || !lon1 || !lat2 || !lon2) return 0;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) ** 2;
+  return 6_371_000 * 2 * Math.asin(Math.sqrt(a));
+}
+
 export function VideoViewport({ active }: { active: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
 
-  const { appendAiDetections, liveVehicles, selectedVehicleId } = useGcsStore(
-    useShallow((s) => ({
-      appendAiDetections: s.appendAiDetections,
-      liveVehicles: s.liveVehicles,
-      selectedVehicleId: s.selectedVehicleId,
-    }))
-  );
+  const { appendAiDetections, liveVehicles, selectedVehicleId, connected, linkQuality } =
+    useGcsStore(
+      useShallow((s) => ({
+        appendAiDetections: s.appendAiDetections,
+        liveVehicles: s.liveVehicles,
+        selectedVehicleId: s.selectedVehicleId,
+        connected: s.connected,
+        linkQuality: s.linkQuality,
+      }))
+    );
 
   const vehicle =
     liveVehicles.find((v) => v.id === selectedVehicleId) ?? liveVehicles[0];
+  const sysId = vehicle?.id ?? selectedVehicleId;
 
   const [detections, setDetections] = useState<Detection[]>([]);
   const [resolution, setResolution] = useState<string>("WAITING RTP :5600");
   const [reconnecting, setReconnecting] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
+  const [captureMode, setCaptureMode] = useState<"photo" | "video">("photo");
   const [showGuide, setShowGuide] = useState(true);
   const [gridMode, setGridMode] = useState<GridMode>("3x3");
   const [visionFilter, setVisionFilter] = useState<VisionFilter>("STD");
@@ -190,16 +222,35 @@ export function VideoViewport({ active }: { active: boolean }) {
         ? "contrast(1.45) saturate(2.2) hue-rotate(190deg) invert(0.12)"
         : "none";
 
+  const batPct = Math.round(vehicle?.battery_remaining ?? 0);
+  const sats = vehicle?.satellites ?? 0;
+  const safeToFly = Boolean(vehicle && vehicle.ekf_healthy && vehicle.fix_type >= 3);
+  const statusBannerText = !vehicle
+    ? "Standby · Video Link Ready"
+    : safeToFly
+      ? "Safe to fly (GPS)"
+      : vehicle.ekf_healthy
+        ? "Attitude Mode (No 3D GPS)"
+        : "Check EKF / Pre-Arm";
+  const distHomeM = vehicle
+    ? Math.round(
+        haversineDistM(vehicle.home_lat, vehicle.home_lon, vehicle.lat, vehicle.lon)
+      )
+    : 0;
+  const vsMs = vehicle?.sensors?.climb_ms ?? 0;
+  const hsMs = vehicle?.groundspeed ?? 0;
+  const altM = vehicle?.alt_relative ?? 0;
+
   return (
     <div
       className={
         fullscreenFpv
-          ? "fixed inset-4 z-50 rounded-2xl bg-[#050a14]/98 border border-cyan-500/45 p-4 flex flex-col shadow-[0_0_50px_rgba(0,0,0,0.85)]"
-          : "rounded-xl bg-slate-900/75 border border-cyan-500/25 p-2.5"
+          ? "fixed inset-3 z-50 rounded-2xl bg-[#070b12] border border-cyan-500/45 p-2 flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.9)]"
+          : "rounded-xl bg-slate-900/75 border border-cyan-500/25 p-2"
       }
     >
-      {/* Top Camera Control Strip */}
-      <div className="flex items-center justify-between gap-1.5 flex-wrap mb-2">
+      {/* Compact External Control Strip (keeps quick controls always reachable) */}
+      <div className="flex items-center justify-between gap-1.5 flex-wrap mb-1.5 px-0.5">
         <div className="flex items-center gap-1.5">
           <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-cyan-300">
             FPV Cam HUD
@@ -297,8 +348,8 @@ export function VideoViewport({ active }: { active: boolean }) {
           <button
             type="button"
             onClick={() => setFullscreenFpv((f) => !f)}
-            title={fullscreenFpv ? "Exit Fullscreen FPV" : "Expand Fullscreen FPV"}
-            className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 cursor-pointer"
+            title={fullscreenFpv ? "Exit Fullscreen FPV" : "Expand DJI Fullscreen FPV"}
+            className="p-1 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/40 cursor-pointer"
           >
             {fullscreenFpv ? (
               <Minimize2 className="w-3 h-3" />
@@ -309,9 +360,9 @@ export function VideoViewport({ active }: { active: boolean }) {
         </div>
       </div>
 
-      {/* Main Video Frame + DJI / Backup-Camera HUD Overlay */}
+      {/* Main Video Frame with DJI GO 4 / Pilot-style Overlay */}
       <div
-        className={`relative w-full rounded-xl border border-cyan-500/30 bg-black overflow-hidden ${
+        className={`relative w-full rounded-lg border border-slate-800 bg-black overflow-hidden select-none ${
           fullscreenFpv ? "flex-1 min-h-0" : "aspect-video"
         }`}
       >
@@ -325,40 +376,80 @@ export function VideoViewport({ active }: { active: boolean }) {
           className="w-full h-full object-contain block transition-transform duration-150"
         />
 
-        {/* Top DJI Translucent OSD Telemetry Ribbon */}
-        <div className="pointer-events-none absolute top-0 inset-x-0 px-2.5 py-1.5 bg-gradient-to-b from-black/75 via-black/35 to-transparent flex items-center justify-between text-[10px] font-mono">
-          <div className="flex items-center gap-2">
-            <span className="px-1.5 py-0.5 rounded bg-cyan-500/25 border border-cyan-400/50 text-cyan-100 font-bold">
-              {vehicle ? vehicle.flight_mode : "STANDBY"}
-            </span>
-            {vehicle?.armed && (
-              <span className="px-1.5 py-0.5 rounded bg-rose-600/80 text-white font-bold">
-                ARMED
+        {/* 1. DJI Top Status Header + Battery Bar */}
+        <div className="pointer-events-none absolute top-0 inset-x-0 z-10">
+          <div className="h-7 bg-slate-950/85 backdrop-blur-md border-b border-white/10 flex items-center justify-between px-2 text-[10px] font-mono text-white">
+            {/* Left: Mode & GPS */}
+            <div className="flex items-center gap-2">
+              <span className="px-1 py-0.5 rounded bg-white/10 text-[9px] text-slate-200">
+                MODE
               </span>
-            )}
-            <span className="text-slate-200">
-              GPS {vehicle?.satellites ?? 0} SAT
+              <span className="font-bold text-slate-100">
+                {vehicle ? vehicle.flight_mode : "STANDBY"}
+              </span>
+              <span className="flex items-center gap-0.5 text-slate-300">
+                <Satellite className="w-3 h-3 text-cyan-300" />
+                {sats}
+              </span>
+            </div>
+
+            {/* Center: Green / Amber Status Banner */}
+            <div
+              className={`px-3 py-0.5 rounded-sm font-sans font-semibold text-[11px] tracking-wide ${
+                !vehicle
+                  ? "bg-slate-800/90 text-slate-200"
+                  : safeToFly
+                    ? "bg-[#558b2f] text-white shadow-[0_0_10px_rgba(85,139,47,0.5)]"
+                    : "bg-amber-600/90 text-white"
+              }`}
+            >
+              {statusBannerText}
+            </div>
+
+            {/* Right: RC, HD Link, Battery */}
+            <div className="flex items-center gap-2.5">
+              <span className="hidden sm:flex items-center gap-0.5 text-slate-300">
+                <Radio className="w-3 h-3 text-emerald-300" />
+                {connected ? `${linkQuality}%` : "0%"}
+              </span>
+              <span className="hidden sm:inline px-1 rounded border border-white/25 text-[9px] text-cyan-200">
+                HD
+              </span>
+              <span className="flex items-center gap-1 font-bold text-emerald-300">
+                <BatteryCharging className="w-3.5 h-3.5" />
+                {batPct}%
+              </span>
+            </div>
+          </div>
+
+          {/* Thin Battery Timeline Bar with H marker */}
+          <div className="relative h-1 w-full bg-slate-800/90">
+            <div
+              className="h-full bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 transition-all"
+              style={{ width: `${Math.max(8, Math.min(100, batPct || 100))}%` }}
+            />
+            <span className="absolute top-0 left-1/3 -translate-y-0.5 w-3 h-3 rounded-full bg-amber-400 text-[7px] font-bold text-slate-950 flex items-center justify-center shadow">
+              H
             </span>
           </div>
-          <div className="flex items-center gap-2">
-            {recording && (
-              <span className="px-1.5 py-0.5 rounded bg-rose-600/90 text-white font-bold">
-                ● REC {formatRecDuration(recSeconds)}
-              </span>
-            )}
-            <span className="text-amber-300 font-semibold">
-              BAT {vehicle ? `${Math.round(vehicle.battery_remaining)}% (${vehicle.battery_voltage.toFixed(1)}V)` : "--"}
+
+          {/* Upper-Left Translucent Camera Exposure / Stats Pill */}
+          <div className="mt-1.5 ml-2 inline-flex items-center gap-2.5 px-2 py-0.5 rounded bg-black/55 backdrop-blur-sm text-[9px] font-mono text-slate-200">
+            <span>JPEG</span>
+            <span className={recording ? "text-rose-400 font-bold" : ""}>
+              {recording ? `● ${formatRecDuration(recSeconds)}` : "00:00"}
             </span>
+            <span>{resolution}</span>
+            <span className="text-emerald-300">AI {detections.length}</span>
           </div>
         </div>
 
-        {/* Center Horizon + Rule-of-Thirds + Crosshair Reticle */}
+        {/* 2. Center Horizon + Crosshair + Backup-Camera Trajectory Guide */}
         <svg
           viewBox="0 0 400 225"
           preserveAspectRatio="none"
           className="pointer-events-none absolute inset-0 w-full h-full"
         >
-          {/* Rule-of-Thirds Grid */}
           {gridMode === "3x3" && (
             <g stroke="rgba(255,255,255,0.16)" strokeWidth="0.7">
               <line x1="133.3" y1="0" x2="133.3" y2="225" />
@@ -369,28 +460,25 @@ export function VideoViewport({ active }: { active: boolean }) {
           )}
 
           {/* Artificial Horizon Line */}
-          <g
-            transform={`translate(200 ${112.5 + pitchOffset}) rotate(${-rollDeg})`}
-          >
+          <g transform={`translate(200 ${112.5 + pitchOffset}) rotate(${-rollDeg})`}>
             <line
-              x1="-70"
+              x1="-66"
               y1="0"
-              x2="-24"
+              x2="-22"
               y2="0"
               stroke="rgba(34,211,238,0.65)"
               strokeWidth="1.2"
             />
             <line
-              x1="24"
+              x1="22"
               y1="0"
-              x2="70"
+              x2="66"
               y2="0"
               stroke="rgba(34,211,238,0.65)"
               strokeWidth="1.2"
             />
           </g>
 
-          {/* Center Precision Reticle */}
           {gridMode !== "OFF" && (
             <g stroke="rgba(34,211,238,0.85)" strokeWidth="1.2" fill="none">
               <circle cx="200" cy="112.5" r="7" strokeOpacity="0.6" />
@@ -404,7 +492,6 @@ export function VideoViewport({ active }: { active: boolean }) {
           {/* Automotive Backup-Camera / Landing Perspective Trajectory Guide */}
           {showGuide && (
             <g fill="none" strokeLinecap="round">
-              {/* Green Safe Far Corridor (10m -> 5m) */}
               <path
                 d={`M ${135 + steerOffset * 0.35} 135 L ${108 + steerOffset * 0.2} 165`}
                 stroke="#22c55e"
@@ -423,7 +510,7 @@ export function VideoViewport({ active }: { active: boolean }) {
                 x2={265 + steerOffset * 0.35}
                 y2="135"
                 stroke="#22c55e"
-                strokeWidth="1.5"
+                strokeWidth="1.4"
                 strokeDasharray="4 4"
                 strokeOpacity="0.75"
               />
@@ -437,7 +524,6 @@ export function VideoViewport({ active }: { active: boolean }) {
                 10m
               </text>
 
-              {/* Amber Approach Zone (5m -> 2m) */}
               <path
                 d={`M ${108 + steerOffset * 0.2} 165 L ${84 + steerOffset * 0.1} 192`}
                 stroke="#f59e0b"
@@ -456,7 +542,7 @@ export function VideoViewport({ active }: { active: boolean }) {
                 x2={292 + steerOffset * 0.2}
                 y2="165"
                 stroke="#f59e0b"
-                strokeWidth="1.5"
+                strokeWidth="1.4"
                 strokeDasharray="5 4"
                 strokeOpacity="0.8"
               />
@@ -470,17 +556,16 @@ export function VideoViewport({ active }: { active: boolean }) {
                 5m
               </text>
 
-              {/* Red Touchdown / Caution Zone (2m -> Ground) */}
               <path
                 d={`M ${84 + steerOffset * 0.1} 192 L 66 214`}
                 stroke="#ef4444"
-                strokeWidth="2.6"
+                strokeWidth="2.5"
                 strokeOpacity="0.95"
               />
               <path
                 d={`M ${316 + steerOffset * 0.1} 192 L 334 214`}
                 stroke="#ef4444"
-                strokeWidth="2.6"
+                strokeWidth="2.5"
                 strokeOpacity="0.95"
               />
               <line
@@ -505,7 +590,102 @@ export function VideoViewport({ active }: { active: boolean }) {
           )}
         </svg>
 
-        {/* AI Bounding Box Overlay */}
+        {/* 3. Left Circular DJI Flight Action Buttons (Fullscreen or roomy view) */}
+        <div
+          className={`absolute left-2 top-16 z-10 flex-col gap-2 ${
+            fullscreenFpv ? "flex" : "hidden sm:flex"
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => void api.takeoff(sysId, 10)}
+            title="Auto Takeoff 10m"
+            className="w-7 h-7 rounded-full bg-black/55 hover:bg-cyan-500/35 border border-white/25 flex items-center justify-center text-white cursor-pointer backdrop-blur-sm"
+          >
+            <ArrowUpFromLine className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void api.returnToLaunch(sysId)}
+            title="Return To Home (RTL)"
+            className="w-7 h-7 rounded-full bg-black/55 hover:bg-rose-500/45 border border-white/25 flex items-center justify-center text-white cursor-pointer backdrop-blur-sm"
+          >
+            <ArrowDownToLine className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {/* 4. Right Vertical DJI Camera Dock */}
+        <div className="absolute right-2 top-12 z-10 w-10 rounded-xl bg-black/60 backdrop-blur-md border border-white/15 py-2 flex flex-col items-center gap-2 text-white">
+          <button
+            type="button"
+            onClick={() =>
+              setVisionFilter((f) =>
+                f === "STD" ? "NVG" : f === "NVG" ? "IR" : "STD"
+              )
+            }
+            className="text-[8px] font-mono font-bold px-1 py-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+          >
+            {visionFilter}
+          </button>
+
+          {/* Photo / Video Mode Pill */}
+          <button
+            type="button"
+            onClick={() =>
+              setCaptureMode((m) => (m === "photo" ? "video" : "photo"))
+            }
+            title="Switch Photo / Video Shutter Mode"
+            className="w-7 h-3.5 rounded-full bg-slate-800 border border-white/25 flex items-center px-0.5 cursor-pointer"
+          >
+            <span
+              className={`w-2.5 h-2.5 rounded-full bg-white transition-transform ${
+                captureMode === "video" ? "translate-x-3 bg-rose-400" : ""
+              }`}
+            />
+          </button>
+
+          {/* Main DJI Circular Shutter / Record Button */}
+          <button
+            type="button"
+            onClick={
+              captureMode === "photo" ? handleSnapshot : handleToggleRecord
+            }
+            title={
+              captureMode === "photo" ? "Capture Photo" : "Start/Stop Recording"
+            }
+            className="w-8 h-8 rounded-full border-2 border-white flex items-center justify-center bg-black/30 hover:scale-105 transition-transform cursor-pointer"
+          >
+            {captureMode === "photo" ? (
+              <span className="w-6 h-6 rounded-full bg-white" />
+            ) : recording ? (
+              <span className="w-3.5 h-3.5 rounded-sm bg-rose-500 animate-pulse" />
+            ) : (
+              <span className="w-5 h-5 rounded-full bg-rose-500" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={reconnecting}
+            onClick={() => void handleReconnect()}
+            title="Reconnect Camera Stream"
+            className="p-1 rounded hover:bg-white/15 text-slate-200 cursor-pointer"
+          >
+            <RefreshCw className={`w-3 h-3 ${reconnecting ? "animate-spin" : ""}`} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowGuide((g) => !g)}
+            title="Toggle Landing Guide"
+            className={`p-1 rounded hover:bg-white/15 cursor-pointer ${
+              showGuide ? "text-emerald-400" : "text-slate-400"
+            }`}
+          >
+            <SlidersHorizontal className="w-3 h-3" />
+          </button>
+        </div>
+
+        {/* 5. YOLOv8 AI Bounding Boxes */}
         <div className="pointer-events-none absolute inset-0">
           {detections.map((det, idx) => {
             const [x1, y1, x2, y2] = det.bbox;
@@ -528,23 +708,47 @@ export function VideoViewport({ active }: { active: boolean }) {
           })}
         </div>
 
-        {/* Bottom DJI Translucent Telemetry Bar */}
-        <div className="pointer-events-none absolute bottom-0 inset-x-0 px-2.5 py-1 bg-gradient-to-t from-black/80 via-black/40 to-transparent flex items-center justify-between text-[10px] font-mono text-slate-200">
-          <div className="flex items-center gap-3">
-            <span>
-              H <strong className="text-cyan-300">{(vehicle?.alt_relative ?? 0).toFixed(1)}m</strong>
-            </span>
-            <span>
-              SPD <strong className="text-emerald-300">{(vehicle?.groundspeed ?? 0).toFixed(1)}m/s</strong>
-            </span>
-            <span>
-              V.S <strong className="text-sky-300">{(vehicle?.sensors?.climb_ms ?? 0).toFixed(1)}m/s</strong>
-            </span>
+        {/* 6. Bottom-Left DJI Attitude Radar & Flight Readouts */}
+        <div className="pointer-events-none absolute bottom-1.5 left-1.5 right-1.5 z-10 flex items-end justify-between gap-2">
+          <div className="flex items-end gap-2">
+            {/* Circular Attitude Radar */}
+            <div className="relative w-11 h-11 rounded-full bg-cyan-950/75 border border-cyan-400/50 backdrop-blur-md flex items-center justify-center shadow-[0_0_12px_rgba(34,211,238,0.25)] shrink-0">
+              <div className="w-7 h-7 rounded-full border border-cyan-400/30 flex items-center justify-center">
+                <Navigation
+                  className="w-3.5 h-3.5 text-emerald-400"
+                  style={{ transform: `rotate(${vehicle?.yaw ?? 0}deg)` }}
+                />
+              </div>
+              <span className="absolute -bottom-0.5 text-[7px] font-mono text-cyan-200 bg-black/80 px-1 rounded">
+                {Math.round(vehicle?.yaw ?? 0)}°
+              </span>
+            </div>
+
+            {/* V.S / H.S / H / D Readout Strip */}
+            <div className="px-2.5 py-1 rounded-md bg-black/65 backdrop-blur-sm border border-white/10 flex items-center gap-3 text-[10px] font-mono text-white">
+              <span>
+                V.S <strong className="text-cyan-300">{vsMs.toFixed(1)}M/S</strong>
+              </span>
+              <span>
+                H.S <strong className="text-emerald-300">{hsMs.toFixed(1)}M/S</strong>
+              </span>
+              <span>
+                H <strong className="text-amber-300">{altM.toFixed(1)}M</strong>
+              </span>
+              <span>
+                D <strong className="text-sky-300">{distHomeM}M</strong>
+              </span>
+            </div>
           </div>
-          <div className="flex items-center gap-2 text-slate-300">
-            <span>HDG {Math.round(vehicle?.yaw ?? 0)}°</span>
-            <span className="text-cyan-400">YOLOv8</span>
-          </div>
+
+          {/* Bottom-Right Compact Radar/Home Card (when Fullscreen FPV) */}
+          {fullscreenFpv && (
+            <div className="px-2.5 py-1.5 rounded-lg bg-slate-950/80 border border-cyan-500/35 backdrop-blur-md flex items-center gap-2 text-[10px] font-mono text-slate-200">
+              <Compass className="w-3.5 h-3.5 text-cyan-400" />
+              <span>HOME {distHomeM}m</span>
+              <span className="text-amber-300">H</span>
+            </div>
+          )}
         </div>
       </div>
     </div>
