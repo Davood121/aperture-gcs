@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Copy, Video } from "lucide-react";
+import { Copy, Gamepad2, Video } from "lucide-react";
 import { api } from "../lib/ipc";
 import { useGcsStore } from "../store/gcsStore";
 import { VideoViewport } from "./VideoViewport";
@@ -21,6 +21,11 @@ export function SetupCalibrationView() {
   const [gcsIp, setGcsIp] = useState("192.168.137.1");
   const [fovMode, setFovMode] = useState<"4:3" | "16:9">("4:3");
   const [copiedPiCmd, setCopiedPiCmd] = useState(false);
+  const [gamepadEnabled, setGamepadEnabled] = useState(false);
+  const [gamepadName, setGamepadName] = useState<string | null>(null);
+  const [gamepadSticks, setGamepadSticks] = useState<[number, number, number, number]>([
+    1500, 1500, 1000, 1500,
+  ]);
 
   useEffect(() => {
     void api.getLocalIps().then((ips) => {
@@ -47,6 +52,36 @@ export function SetupCalibrationView() {
     }, 250);
     return () => window.clearInterval(timer);
   }, [sysId]);
+
+  useEffect(() => {
+    if (!gamepadEnabled) {
+      setGamepadName(null);
+      return;
+    }
+    const clampPwm = (norm: number) =>
+      Math.max(1000, Math.min(2000, Math.round(1500 + norm * 500)));
+
+    const poll = window.setInterval(() => {
+      const pads = typeof navigator.getGamepads === "function" ? navigator.getGamepads() : [];
+      const gp = Array.from(pads ?? []).find((p): p is Gamepad => Boolean(p && p.connected));
+      if (!gp) {
+        setGamepadName(null);
+        return;
+      }
+      setGamepadName(gp.id.slice(0, 42));
+      const ch1 = clampPwm(gp.axes[0] ?? 0); // Roll
+      const ch2 = clampPwm(-(gp.axes[1] ?? 0)); // Pitch
+      const ch3 = clampPwm(-(gp.axes[3] ?? gp.axes[2] ?? 1)); // Throttle
+      const ch4 = clampPwm(gp.axes[2] ?? 0); // Yaw
+      setGamepadSticks([ch1, ch2, ch3, ch4]);
+      void api.sendRcOverride(sysId, [ch1, ch2, ch3, ch4, 0, 0, 0, 0]);
+    }, 50);
+
+    return () => {
+      window.clearInterval(poll);
+      void api.sendRcOverride(sysId, [0, 0, 0, 0, 0, 0, 0, 0]);
+    };
+  }, [gamepadEnabled, sysId]);
 
   const runCal = async (sensor: string) => {
     setFeedback(null);
@@ -296,6 +331,53 @@ export function SetupCalibrationView() {
             {piInstallCmd}
           </div>
           <VideoViewport active={true} />
+        </div>
+
+        {/* USB Gamepad / Joystick RC Override */}
+        <div className="rounded-xl bg-slate-900/75 border border-slate-800 p-4 space-y-3 md:col-span-2">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-cyan-300 flex items-center gap-1.5">
+              <Gamepad2 className="w-3.5 h-3.5" />
+              USB Gamepad / Joystick Flight Control (RC_CHANNELS_OVERRIDE)
+            </h3>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-mono text-slate-400">
+                {gamepadName ?? (gamepadEnabled ? "Waiting for USB controller..." : "Standby")}
+              </span>
+              <button
+                type="button"
+                onClick={() => setGamepadEnabled((v) => !v)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                  gamepadEnabled
+                    ? "bg-emerald-500/20 text-emerald-200 border-emerald-500/45"
+                    : "bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700"
+                }`}
+              >
+                {gamepadEnabled ? "Disable Joystick Override" : "Enable Joystick Override"}
+              </button>
+            </div>
+          </div>
+          <div className="grid grid-cols-4 gap-3 text-xs">
+            {[
+              { label: "CH1 Roll", val: gamepadSticks[0] },
+              { label: "CH2 Pitch", val: gamepadSticks[1] },
+              { label: "CH3 Throttle", val: gamepadSticks[2] },
+              { label: "CH4 Yaw", val: gamepadSticks[3] },
+            ].map((st) => {
+              const pct = Math.max(0, Math.min(100, ((st.val - 1000) / 1000) * 100));
+              return (
+                <div key={st.label} className="rounded-lg bg-slate-950/75 border border-slate-800 p-2">
+                  <div className="flex justify-between font-mono text-[11px] text-slate-300 mb-1">
+                    <span>{st.label}</span>
+                    <span className="text-cyan-300">{st.val} µs</span>
+                  </div>
+                  <div className="h-2 rounded bg-slate-900 overflow-hidden">
+                    <div className="h-full bg-cyan-400 transition-all" style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>

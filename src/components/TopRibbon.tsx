@@ -15,6 +15,8 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sliders,
+  Volume2,
+  VolumeX,
   Wrench,
 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
@@ -57,11 +59,14 @@ export function TopRibbon() {
     connectionLabel,
     drawerOpen,
     emconActive,
+    voiceEnabled,
     activeTab,
+    selectVehicle,
     setDrawerOpen,
     setConnectionModalOpen,
     disconnectLink,
     toggleEmcon,
+    toggleVoice,
     setActiveTab,
   } = useGcsStore(
     useShallow((s) => ({
@@ -75,11 +80,14 @@ export function TopRibbon() {
       connectionLabel: s.connectionLabel,
       drawerOpen: s.drawerOpen,
       emconActive: s.emconActive,
+      voiceEnabled: s.voiceEnabled,
       activeTab: s.activeTab,
+      selectVehicle: s.selectVehicle,
       setDrawerOpen: s.setDrawerOpen,
       setConnectionModalOpen: s.setConnectionModalOpen,
       disconnectLink: s.disconnectLink,
       toggleEmcon: s.toggleEmcon,
+      toggleVoice: s.toggleVoice,
       setActiveTab: s.setActiveTab,
     }))
   );
@@ -268,8 +276,35 @@ export function TopRibbon() {
         </span>
       </div>
 
-      {/* Right Controls & UTC Clock */}
+      {/* Right Controls & IST Clock */}
       <div className="flex items-center gap-1.5 shrink-0">
+        {liveVehicles.length > 0 && (
+          <select
+            aria-label="Active Vehicle Switcher"
+            value={selectedVehicleId}
+            onChange={(e) => selectVehicle(Number(e.target.value))}
+            className="px-2 py-1.5 rounded-md text-[11px] font-mono font-semibold bg-slate-900 text-cyan-200 border border-cyan-500/40 focus:outline-none focus:border-cyan-400 cursor-pointer"
+          >
+            {liveVehicles.map((v) => (
+              <option key={v.id} value={v.id}>
+                SYSID {v.id} ({v.flight_mode})
+              </option>
+            ))}
+          </select>
+        )}
+        <button
+          type="button"
+          onClick={toggleVoice}
+          title={voiceEnabled ? "Mute Voice Callouts" : "Enable Voice Callouts"}
+          className={`px-2 py-1.5 rounded-md text-[11px] font-semibold border flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
+            voiceEnabled
+              ? "bg-cyan-500/20 text-cyan-200 border-cyan-500/40"
+              : "bg-slate-900 hover:bg-slate-800 text-slate-400 border-slate-700"
+          }`}
+        >
+          {voiceEnabled ? <Volume2 className="w-3.5 h-3.5 text-cyan-300" /> : <VolumeX className="w-3.5 h-3.5" />}
+          <span className="hidden min-[1650px]:inline">Voice</span>
+        </button>
         <button
           type="button"
           onClick={() => void toggleEmcon()}

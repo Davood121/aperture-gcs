@@ -1,13 +1,15 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
+  Download,
   Grid,
   Layers,
   Orbit,
   Plus,
   Route,
   ShieldCheck,
+  Upload,
 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { api, type MissionCard, type Waypoint } from "../lib/ipc";
@@ -26,6 +28,67 @@ function estimateMissionMeters(wps: Waypoint[]): number {
     total += 6_371_000 * 2 * Math.asin(Math.sqrt(a));
   }
   return total;
+}
+
+function formatEstTime(meters: number, speedMs: number): string {
+  const sec = Math.max(0, Math.round(meters / Math.max(1, speedMs)));
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return m > 0 ? `${m}m ${s}s` : `${s}s`;
+}
+
+function downloadWplFile(mission: MissionCard) {
+  const lines = [
+    "QGC WPL 110",
+    ...mission.waypoints.map(
+      (wp, idx) =>
+        `${idx}\t${idx === 0 ? 1 : 0}\t3\t16\t${wp.loiter_sec ?? 0}\t0\t0\t0\t${wp.lat.toFixed(7)}\t${wp.lon.toFixed(7)}\t${wp.alt_relative.toFixed(2)}\t1`
+    ),
+  ];
+  const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${mission.name.replace(/[^a-z0-9_-]+/gi, "_") || "mission"}.waypoints`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function AltitudeProfile({ waypoints, speedMs }: { waypoints: Waypoint[]; speedMs: number }) {
+  if (waypoints.length === 0) return null;
+  const alts = waypoints.map((w) => w.alt_relative);
+  const minAlt = Math.min(...alts, 0);
+  const maxAlt = Math.max(...alts, 10);
+  const span = Math.max(1, maxAlt - minAlt);
+  const pts = waypoints.map((w, i) => {
+    const x = waypoints.length === 1 ? 120 : 8 + (i / (waypoints.length - 1)) * 224;
+    const y = 36 - ((w.alt_relative - minAlt) / span) * 28;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const distM = estimateMissionMeters(waypoints);
+  return (
+    <div className="mx-3 mt-2 rounded-xl bg-slate-900/70 border border-cyan-500/20 p-2">
+      <div className="flex items-center justify-between text-[9px] font-mono text-slate-400 mb-1">
+        <span className="uppercase tracking-wider text-cyan-300">Alt Profile</span>
+        <span>
+          {Math.round(minAlt)}–{Math.round(maxAlt)}m · ~{formatEstTime(distM, speedMs)}
+        </span>
+      </div>
+      <svg viewBox="0 0 240 42" className="w-full h-10 bg-slate-950/70 rounded border border-slate-800/80">
+        <polyline
+          fill="none"
+          stroke="#22d3ee"
+          strokeWidth="2"
+          points={pts.join(" ")}
+        />
+        {waypoints.map((w, i) => {
+          const x = waypoints.length === 1 ? 120 : 8 + (i / (waypoints.length - 1)) * 224;
+          const y = 36 - ((w.alt_relative - minAlt) / span) * 28;
+          return <circle key={w.seq} cx={x} cy={y} r="2.2" fill="#34d399" />;
+        })}
+      </svg>
+    </div>
+  );
 }
 
 function CompletionRing({ percent }: { percent: number }) {
@@ -74,8 +137,10 @@ function MissionCardComponent({
   onToggle,
   onUpload,
   onStartAuto,
+  onExportWpl,
   onClearWps,
   onDelete,
+  defaultSpeedMs,
 }: {
   mission: MissionCard;
   selected: boolean;
@@ -86,8 +151,10 @@ function MissionCardComponent({
   onToggle: () => void;
   onUpload: () => void;
   onStartAuto: () => void;
+  onExportWpl: () => void;
   onClearWps: () => void;
   onDelete: () => void;
+  defaultSpeedMs: number;
 }) {
   const taskLabel =
     typeof mission.task === "string" ? mission.task : mission.task.Custom;
@@ -131,7 +198,11 @@ function MissionCardComponent({
             </span>
             {mission.waypoints.length >= 2 && (
               <span className="text-[10px] font-mono text-emerald-300">
-                {Math.round(estimateMissionMeters(mission.waypoints))}m
+                {Math.round(estimateMissionMeters(mission.waypoints))}m ·{" "}
+                {formatEstTime(
+                  estimateMissionMeters(mission.waypoints),
+                  mission.waypoints[0]?.speed_ms ?? defaultSpeedMs
+                )}
               </span>
             )}
           </div>
@@ -160,6 +231,16 @@ function MissionCardComponent({
             Start Mission (AUTO)
           </button>
         )}
+        <button
+          type="button"
+          onClick={onExportWpl}
+          disabled={mission.waypoints.length === 0}
+          title="Export QGC WPL 110 (.waypoints)"
+          className="px-2 py-1 rounded text-[10px] font-medium bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+        >
+          <Download className="w-2.5 h-2.5" />
+          .wpl
+        </button>
         <button
           type="button"
           onClick={onClearWps}
@@ -199,6 +280,11 @@ export function MissionRail() {
     addWaypointToActiveMission,
     generateSurveyGridAt,
     defaultAltitudeM,
+    surveySpacingM,
+    surveyAngleDeg,
+    surveySpeedMs,
+    setSurveyConfig,
+    importWplMission,
   } = useGcsStore(
     useShallow((s) => ({
       missions: s.missions,
@@ -218,8 +304,15 @@ export function MissionRail() {
       addWaypointToActiveMission: s.addWaypointToActiveMission,
       generateSurveyGridAt: s.generateSurveyGridAt,
       defaultAltitudeM: s.defaultAltitudeM,
+      surveySpacingM: s.surveySpacingM,
+      surveyAngleDeg: s.surveyAngleDeg,
+      surveySpeedMs: s.surveySpeedMs,
+      setSurveyConfig: s.setSurveyConfig,
+      importWplMission: s.importWplMission,
     }))
   );
+
+  const wplInputRef = useRef<HTMLInputElement | null>(null);
 
   const [showCreator, setShowCreator] = useState(false);
   const [newName, setNewName] = useState("");
@@ -415,6 +508,64 @@ export function MissionRail() {
         );
       })()}
 
+      {/* Pro Survey Grid Configurator */}
+      <div className="mx-3 mt-2 rounded-xl bg-slate-900/65 border border-slate-800/90 p-2.5">
+        <div className="flex items-center justify-between mb-1.5">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-cyan-300 flex items-center gap-1.5">
+            <Grid className="w-3 h-3 text-cyan-400" />
+            Survey Grid Pro
+          </span>
+          <span className="text-[9px] font-mono text-slate-500">QGC / AUTO</span>
+        </div>
+        <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+          <label className="flex flex-col gap-0.5 text-slate-400">
+            <span>Spacing m</span>
+            <input
+              type="number"
+              min={5}
+              max={300}
+              value={surveySpacingM}
+              onChange={(e) =>
+                setSurveyConfig({ spacingM: Number.parseFloat(e.target.value) || 35 })
+              }
+              className="px-1.5 py-1 rounded bg-slate-950 border border-slate-800 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
+            />
+          </label>
+          <label className="flex flex-col gap-0.5 text-slate-400">
+            <span>Angle °</span>
+            <input
+              type="number"
+              min={0}
+              max={359}
+              value={surveyAngleDeg}
+              onChange={(e) =>
+                setSurveyConfig({ angleDeg: Number.parseFloat(e.target.value) || 0 })
+              }
+              className="px-1.5 py-1 rounded bg-slate-950 border border-slate-800 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
+            />
+          </label>
+          <label className="flex flex-col gap-0.5 text-slate-400">
+            <span>Speed m/s</span>
+            <input
+              type="number"
+              min={1}
+              max={30}
+              value={surveySpeedMs}
+              onChange={(e) =>
+                setSurveyConfig({ speedMs: Number.parseFloat(e.target.value) || 8 })
+              }
+              className="px-1.5 py-1 rounded bg-slate-950 border border-slate-800 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
+            />
+          </label>
+        </div>
+      </div>
+
+      {/* Active Mission Altitude Profile */}
+      <AltitudeProfile
+        waypoints={(missions.find((m) => m.id === activeMissionId) ?? missions[0])?.waypoints ?? []}
+        speedMs={surveySpeedMs}
+      />
+
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
         {missions.length === 0 && (
           <div className="rounded-xl border border-dashed border-cyan-500/25 bg-slate-900/40 p-3.5 space-y-3">
@@ -492,8 +643,13 @@ export function MissionRail() {
                   setStatusMsg(`Mission started (AUTO) on SYSID ${targetSys}`);
                 })().catch((e) => setStatusMsg(String(e)));
               }}
+              onExportWpl={() => {
+                downloadWplFile(mission);
+                setStatusMsg(`Exported ${mission.name}.waypoints (QGC WPL 110)`);
+              }}
               onClearWps={() => void clearMissionWaypoints(mission.id)}
               onDelete={() => void deleteMission(mission.id)}
+              defaultSpeedMs={surveySpeedMs}
             />
           );
         })}
@@ -564,14 +720,41 @@ export function MissionRail() {
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={() => setShowCreator(!showCreator)}
-          className="w-full py-2.5 px-3 rounded-lg text-xs font-semibold tracking-wide bg-gradient-to-r from-cyan-500/20 to-sky-500/20 hover:from-cyan-500/30 hover:to-sky-500/30 text-cyan-200 border border-cyan-500/40 flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-[0_0_12px_rgba(34,211,238,0.14)]"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          {showCreator ? "Close Creator" : "Create Mission"}
-        </button>
+        <input
+          ref={wplInputRef}
+          type="file"
+          accept=".waypoints,.wpl,.txt"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            void file.text().then((txt) =>
+              importWplMission(file.name.replace(/\.(waypoints|wpl|txt)$/i, ""), txt)
+                .then(() => setStatusMsg(`Imported QGC WPL: ${file.name}`))
+                .catch((err) => setStatusMsg(String(err)))
+            );
+            e.target.value = "";
+          }}
+        />
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setShowCreator(!showCreator)}
+            className="flex-1 py-2.5 px-3 rounded-lg text-xs font-semibold tracking-wide bg-gradient-to-r from-cyan-500/20 to-sky-500/20 hover:from-cyan-500/30 hover:to-sky-500/30 text-cyan-200 border border-cyan-500/40 flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-[0_0_12px_rgba(34,211,238,0.14)]"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            {showCreator ? "Close Creator" : "Create Mission"}
+          </button>
+          <button
+            type="button"
+            onClick={() => wplInputRef.current?.click()}
+            title="Import QGC WPL 110 (.waypoints)"
+            className="py-2.5 px-2.5 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-sky-200 border border-sky-500/35 flex items-center gap-1 cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5 text-sky-400" />
+            .wpl
+          </button>
+        </div>
       </div>
     </aside>
   );

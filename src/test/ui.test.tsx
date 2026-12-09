@@ -164,12 +164,116 @@ describe("Aperture GCS Commercial UI Suite", () => {
     expect(screen.getByRole("button", { name: /Snapshot/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Rec$/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Arm ESC Calibration/i })).toBeInTheDocument();
+    expect(screen.getByText(/USB Gamepad \/ Joystick Flight Control/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Enable Joystick Override/i })).toBeInTheDocument();
   });
 
-  it("renders LicenseModal v1.0.0 and activates evaluation key", () => {
+  it("renders LicenseModal v1.1.0 and activates evaluation key", () => {
     render(<LicenseModal open={true} onClose={() => {}} />);
-    expect(screen.getByText(/Aperture GCS PRO · v1\.0\.0/i)).toBeInTheDocument();
+    expect(screen.getByText(/Aperture GCS PRO · v1\.1\.0/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Activate Evaluation Key/i }));
     expect(screen.getByText(/LICENSED PRO/i)).toBeInTheDocument();
+  });
+
+  it("supports Voice Callout toggle and Multi-Drone Fleet Switcher in TopRibbon", () => {
+    useGcsStore.setState({
+      liveVehicles: [
+        {
+          id: 1,
+          name: "APER-01",
+          flight_mode: "LOITER",
+          armed: false,
+          alt_relative: 12,
+          alt_msl: 45,
+          lat: 14.04,
+          lon: 80.04,
+          groundspeed: 0,
+          airspeed: 0,
+          climb: 0,
+          heading: 90,
+          roll: 0,
+          pitch: 0,
+          yaw: 0,
+          battery_voltage: 12.2,
+          battery_remaining: 88,
+          fix_type: 3,
+          satellites_visible: 10,
+          hdop: 1.0,
+          vdop: 1.2,
+          ekf_healthy: true,
+          vibe_x: 0,
+          vibe_y: 0,
+          vibe_z: 0,
+          esc_rpm: [1000, 1000, 1000, 1000],
+          mission_seq: 0,
+          mission_reached: 0,
+          cpu_load_pct: 20,
+          free_ram_kb: 64,
+        },
+        {
+          id: 2,
+          name: "APER-02",
+          flight_mode: "AUTO",
+          armed: true,
+          alt_relative: 30,
+          alt_msl: 63,
+          lat: 14.05,
+          lon: 80.05,
+          groundspeed: 8,
+          airspeed: 8,
+          climb: 0,
+          heading: 180,
+          roll: 0,
+          pitch: 0,
+          yaw: 0,
+          battery_voltage: 11.8,
+          battery_remaining: 75,
+          fix_type: 3,
+          satellites_visible: 12,
+          hdop: 0.9,
+          vdop: 1.1,
+          ekf_healthy: true,
+          vibe_x: 0,
+          vibe_y: 0,
+          vibe_z: 0,
+          esc_rpm: [1500, 1500, 1500, 1500],
+          mission_seq: 1,
+          mission_reached: 1,
+          cpu_load_pct: 25,
+          free_ram_kb: 60,
+        },
+      ] as never,
+      selectedVehicleId: 1,
+      voiceEnabled: false,
+    });
+    render(<TopRibbon />);
+    const switcher = screen.getByLabelText("Active Vehicle Switcher") as HTMLSelectElement;
+    expect(switcher.value).toBe("1");
+    fireEvent.change(switcher, { target: { value: "2" } });
+    expect(useGcsStore.getState().selectedVehicleId).toBe(2);
+
+    const voiceBtn = screen.getByTitle(/Enable Voice Callouts/i);
+    fireEvent.click(voiceBtn);
+    expect(useGcsStore.getState().voiceEnabled).toBe(true);
+  });
+
+  it("renders Survey Grid Pro and parses QGC WPL 110 waypoints in MissionRail", async () => {
+    useGcsStore.setState({ missions: [], activeMissionId: null });
+    render(<MissionRail />);
+    expect(screen.getByText(/Survey Grid Pro/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /\.wpl/i })).toBeInTheDocument();
+
+    const wplSample = [
+      "QGC WPL 110",
+      "0\t1\t0\t16\t0\t0\t0\t0\t14.041600\t80.049090\t0.00\t1",
+      "1\t0\t3\t16\t2\t0\t0\t0\t14.042000\t80.050000\t35.00\t1",
+      "2\t0\t3\t16\t0\t0\t0\t0\t14.043000\t80.051000\t45.00\t1",
+    ].join("\n");
+    await useGcsStore.getState().importWplMission("Test WPL", wplSample);
+    const imported = useGcsStore.getState().missions[0];
+    expect(imported.name).toBe("Test WPL");
+    expect(imported.waypoints.length).toBe(2);
+    expect(imported.waypoints[0].alt_relative).toBe(35);
+    expect(imported.waypoints[1].alt_relative).toBe(45);
   });
 });

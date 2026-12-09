@@ -306,6 +306,8 @@ export const api = {
     invoke<void>("upload_mission", { systemId, waypoints }),
   uploadGeofence: (systemId: number, points: [number, number][]): Promise<void> =>
     invoke<void>("upload_geofence", { systemId, points }),
+  sendRcOverride: (systemId: number, channels: number[]): Promise<void> =>
+    invoke<void>("send_rc_override", { systemId, channels }),
   downloadMission: (systemId: number): Promise<Waypoint[]> =>
     invoke<Waypoint[]>("download_mission", { systemId }),
   uploadMissionToVehicle: (

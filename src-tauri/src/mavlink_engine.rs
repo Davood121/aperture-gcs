@@ -11,7 +11,7 @@ use mavlink::dialects::ardupilotmega::{
     MISSION_ITEM_INT_DATA, MISSION_REQUEST_INT_DATA,
     MISSION_REQUEST_LIST_DATA, MavAutopilot, MavCmd, MavFrame as MavCoordFrame, MavMessage,
     MavMissionResult, MavModeFlag, MavParamType, MavState, MavType, PARAM_REQUEST_LIST_DATA,
-    PARAM_SET_DATA, PositionTargetTypemask,
+    PARAM_SET_DATA, PositionTargetTypemask, RC_CHANNELS_OVERRIDE_DATA,
     SET_POSITION_TARGET_GLOBAL_INT_DATA,
 };
 use mavlink::{AsyncMavConnection, MavFrame, MavHeader, MavlinkVersion, SigningConfig};
@@ -1183,6 +1183,31 @@ pub async fn upload_geofence_core(
         .map_err(|e| format!("failed to enable FENCE_ENABLE: {e}"))?;
 
     Ok(())
+}
+
+/// Sends live RC_CHANNELS_OVERRIDE (1000-2000 us, or 0 to release) for USB gamepad flight control.
+pub async fn send_rc_override_core(
+    cmd_tx: &mpsc::Sender<OutboundCommand>,
+    system_id: u8,
+    ch: [u16; 8],
+) -> Result<(), String> {
+    cmd_tx
+        .send(OutboundCommand::SendRaw(MavMessage::RC_CHANNELS_OVERRIDE(
+            RC_CHANNELS_OVERRIDE_DATA {
+                target_system: system_id,
+                target_component: 1,
+                chan1_raw: ch[0],
+                chan2_raw: ch[1],
+                chan3_raw: ch[2],
+                chan4_raw: ch[3],
+                chan5_raw: ch[4],
+                chan6_raw: ch[5],
+                chan7_raw: ch[6],
+                chan8_raw: ch[7],
+            },
+        )))
+        .await
+        .map_err(|e| format!("failed to send RC_CHANNELS_OVERRIDE: {e}"))
 }
 
 fn copter_mode_id(mode: &str) -> u32 {

@@ -25,6 +25,20 @@ export interface TelemetryHistoryPoint {
   vibe: number;
 }
 
+export function speakCallout(text: string, enabled: boolean) {
+  if (!enabled) return;
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.rate = 1.05;
+    utter.pitch = 1.0;
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // Ignore speech synthesis errors in restricted environments
+  }
+}
+
 interface GcsState {
   activeTab: WorkspaceTab;
   mapTool: MapTool;
@@ -62,6 +76,10 @@ interface GcsState {
   selectedWaypointSeq: number | null;
   geofencePoints: [number, number][];
   aiDetectionLog: { timestamp: string; label: string; confidence: number }[];
+  voiceEnabled: boolean;
+  surveySpacingM: number;
+  surveyAngleDeg: number;
+  surveySpeedMs: number;
   missionUploadProgress: {
     uploading: boolean;
     systemId: number | null;
@@ -76,6 +94,9 @@ interface GcsState {
   setBasemapMode: (mode: BasemapMode) => void;
   setActiveMissionId: (id: string | null) => void;
   setDefaultAltitudeM: (alt: number) => void;
+  toggleVoice: () => void;
+  setSurveyConfig: (cfg: { spacingM?: number; angleDeg?: number; speedMs?: number }) => void;
+  importWplMission: (name: string, text: string) => Promise<void>;
   initFromBackend: () => Promise<void>;
   selectVehicle: (id: number) => void;
   setDrawerOpen: (open: boolean) => void;
@@ -145,6 +166,10 @@ export const useGcsStore = create<GcsState>((set, get) => ({
   selectedWaypointSeq: null,
   geofencePoints: [],
   aiDetectionLog: [],
+  voiceEnabled: false,
+  surveySpacingM: 35,
+  surveyAngleDeg: 0,
+  surveySpeedMs: 8,
   missionUploadProgress: {
     uploading: false,
     systemId: null,
@@ -160,6 +185,75 @@ export const useGcsStore = create<GcsState>((set, get) => ({
   setBasemapMode: (mode) => set({ basemapMode: mode }),
   setActiveMissionId: (id) => set({ activeMissionId: id }),
   setDefaultAltitudeM: (alt) => set({ defaultAltitudeM: Math.max(5, Math.min(400, alt)) }),
+  toggleVoice: () =>
+    set((state) => {
+      const next = !state.voiceEnabled;
+      if (next) speakCallout("Voice callouts enabled", true);
+      return { voiceEnabled: next };
+    }),
+  setSurveyConfig: (cfg) =>
+    set((state) => ({
+      surveySpacingM:
+        cfg.spacingM !== undefined ? Math.max(5, Math.min(300, cfg.spacingM)) : state.surveySpacingM,
+      surveyAngleDeg:
+        cfg.angleDeg !== undefined ? ((cfg.angleDeg % 360) + 360) % 360 : state.surveyAngleDeg,
+      surveySpeedMs:
+        cfg.speedMs !== undefined ? Math.max(1, Math.min(30, cfg.speedMs)) : state.surveySpeedMs,
+    })),
+
+  importWplMission: async (name, text) => {
+    const lines = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && !l.startsWith("QGC WPL"));
+    const parsed: { idx: number; lat: number; lon: number; alt: number; loiter: number }[] = [];
+    for (const line of lines) {
+      const cols = line.split(/\s+/);
+      if (cols.length < 11) continue;
+      const idx = Number.parseInt(cols[0], 10);
+      const loiter = Number.parseFloat(cols[4]);
+      const lat = Number.parseFloat(cols[8]);
+      const lon = Number.parseFloat(cols[9]);
+      const alt = Number.parseFloat(cols[10]);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(alt)) continue;
+      if (lat === 0 && lon === 0) continue;
+      parsed.push({
+        idx: Number.isFinite(idx) ? idx : parsed.length,
+        lat,
+        lon,
+        alt: alt > 0 ? alt : get().defaultAltitudeM,
+        loiter: Number.isFinite(loiter) && loiter > 0 ? loiter : 0,
+      });
+    }
+    const filtered = parsed.length > 1 && parsed[0].idx === 0 ? parsed.slice(1) : parsed;
+    const waypoints: Waypoint[] = filtered.map((p, seq) => ({
+      seq,
+      lat: p.lat,
+      lon: p.lon,
+      alt_relative: p.alt,
+      speed_ms: get().surveySpeedMs,
+      loiter_sec: p.loiter,
+    }));
+    const mission: MissionCard = {
+      id: crypto.randomUUID(),
+      name: name.trim() || `Imported WPL (${waypoints.length} WPs)`,
+      assigned_vehicles: [get().selectedVehicleId],
+      task: "Survey",
+      waypoints,
+      completion_percent: 0,
+      constraints: {
+        min_battery_reserve: 20,
+        max_link_latency_ms: 500,
+        airspace_authorization: "APPROVED",
+        geofence_id: null,
+      },
+    };
+    await api.saveMission(mission);
+    set((state) => ({
+      missions: [mission, ...state.missions],
+      activeMissionId: mission.id,
+    }));
+  },
 
   initFromBackend: async () => {
     try {
@@ -360,25 +454,36 @@ export const useGcsStore = create<GcsState>((set, get) => ({
     }
     if (!target) return;
 
-    const dLat = 0.0008; // ~90m
-    const dLon = 0.001; // ~90m
+    const spacing = get().surveySpacingM;
+    const angleRad = (get().surveyAngleDeg * Math.PI) / 180;
+    const speed = get().surveySpeedMs;
     const alt = get().defaultAltitudeM;
-    const gridOffsets: [number, number][] = [
-      [-dLat, -dLon],
-      [-dLat, dLon],
-      [0, dLon],
-      [0, -dLon],
-      [dLat, -dLon],
-      [dLat, dLon],
-    ];
-    const wps: Waypoint[] = gridOffsets.map(([la, lo], idx) => ({
-      seq: idx,
-      lat: centerLat + la,
-      lon: centerLon + lo,
-      alt_relative: alt,
-      speed_ms: 8,
-      loiter_sec: 0,
-    }));
+    const halfWidthM = Math.max(60, spacing * 2);
+    const cosLat = Math.max(0.1, Math.cos((centerLat * Math.PI) / 180));
+
+    const localPts: [number, number][] = [];
+    const laneOffsets = [-1.5, -0.5, 0.5, 1.5];
+    laneOffsets.forEach((lane, i) => {
+      const yM = lane * spacing;
+      if (i % 2 === 0) {
+        localPts.push([-halfWidthM, yM], [halfWidthM, yM]);
+      } else {
+        localPts.push([halfWidthM, yM], [-halfWidthM, yM]);
+      }
+    });
+
+    const wps: Waypoint[] = localPts.map(([xM, yM], idx) => {
+      const eastM = xM * Math.cos(angleRad) - yM * Math.sin(angleRad);
+      const northM = xM * Math.sin(angleRad) + yM * Math.cos(angleRad);
+      return {
+        seq: idx,
+        lat: centerLat + northM / 111111,
+        lon: centerLon + eastM / (111111 * cosLat),
+        alt_relative: alt,
+        speed_ms: speed,
+        loiter_sec: 0,
+      };
+    });
     const updated: MissionCard = { ...target, task: "Survey", waypoints: wps };
     await api.saveMission(updated);
     set((state) => ({
@@ -506,6 +611,7 @@ export const useGcsStore = create<GcsState>((set, get) => ({
 
   pushRaisedAlert: (alert) => {
     if (alert.severity === "Critical") {
+      speakCallout(alert.message, get().voiceEnabled);
       set((state) => ({
         criticalAlerts: [
           alert,
@@ -537,6 +643,17 @@ export const useGcsStore = create<GcsState>((set, get) => ({
 
   applyTelemetrySnapshot: (snapshot) =>
     set((state) => {
+      if (state.voiceEnabled) {
+        const prevV = state.liveVehicles.find((v) => v.id === state.selectedVehicleId);
+        const currV = snapshot.vehicles.find((v) => v.id === state.selectedVehicleId);
+        if (prevV && currV) {
+          if (prevV.armed !== currV.armed) {
+            speakCallout(currV.armed ? "Vehicle armed" : "Vehicle disarmed", true);
+          } else if (prevV.flight_mode !== currV.flight_mode) {
+            speakCallout(`Mode ${currV.flight_mode}`, true);
+          }
+        }
+      }
       const nextTrails = { ...state.vehicleTrails };
       const nextHistory = { ...state.telemetryHistory };
 
