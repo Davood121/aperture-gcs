@@ -2,7 +2,7 @@ import { useState } from "react";
 import { CheckCircle2, KeyRound, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
-export const APP_VERSION = "1.2.0";
+export const APP_VERSION = "1.2.1";
 const LICENSE_STORAGE_KEY = "aperture_license_key";
 
 export function isValidLicenseFormat(key: string): boolean {

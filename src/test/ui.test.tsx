@@ -165,13 +165,16 @@ describe("Aperture GCS Commercial UI Suite", () => {
     expect(screen.getByRole("button", { name: /Snapshot/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Rec$/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Arm ESC Calibration/i })).toBeInTheDocument();
+    expect(screen.getByText(/FPV Cam HUD/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Guide/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /1x/i })).toBeInTheDocument();
     expect(screen.getByText(/USB Gamepad \/ Joystick Flight Control/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Enable Joystick Override/i })).toBeInTheDocument();
   });
 
-  it("renders LicenseModal v1.2.0 and activates evaluation key", () => {
+  it("renders LicenseModal v1.2.1 and activates evaluation key", () => {
     render(<LicenseModal open={true} onClose={() => {}} />);
-    expect(screen.getByText(/Aperture GCS PRO · v1\.2\.0/i)).toBeInTheDocument();
+    expect(screen.getByText(/Aperture GCS PRO · v1\.2\.1/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Activate Evaluation Key/i }));
     expect(screen.getByText(/LICENSED PRO/i)).toBeInTheDocument();
   });

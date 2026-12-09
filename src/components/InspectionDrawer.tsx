@@ -208,12 +208,12 @@ function Sparkline({
     values.length < 2
       ? "0,18 100,18"
       : values
-          .map((v, i) => {
-            const x = (i / (values.length - 1)) * 100;
-            const y = 22 - ((v - min) / (max - min)) * 18;
-            return `${x.toFixed(1)},${y.toFixed(1)}`;
-          })
-          .join(" ");
+        .map((v, i) => {
+          const x = (i / (values.length - 1)) * 100;
+          const y = 22 - ((v - min) / (max - min)) * 18;
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        })
+        .join(" ");
 
   return (
     <div className="rounded-lg bg-slate-900/80 backdrop-blur-md border border-cyan-500/25 p-2 shadow-[0_0_10px_rgba(0,255,255,0.12)]">
@@ -243,11 +243,11 @@ export function EscBars({
   motorOutputs: [number, number, number, number, number, number, number, number];
 }) {
   return (
-      <div className="rounded-xl bg-slate-900/80 backdrop-blur-md border border-cyan-500/30 p-3 shadow-[0_0_10px_rgba(0,255,255,0.2)]">
-        <div className="flex items-center justify-between mb-2.5">
-          <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cyan-300">
-            ESC / Motor Outputs
-          </span>
+    <div className="rounded-xl bg-slate-900/80 backdrop-blur-md border border-cyan-500/30 p-3 shadow-[0_0_10px_rgba(0,255,255,0.2)]">
+      <div className="flex items-center justify-between mb-2.5">
+        <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cyan-300">
+          ESC / Motor Outputs
+        </span>
         <span className="text-[10px] font-mono text-slate-500">PWM µs</span>
       </div>
 
@@ -290,8 +290,8 @@ function haversineDistM(
   const a =
     Math.sin(dLat / 2) ** 2 +
     Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) ** 2;
+    Math.cos((lat2 * Math.PI) / 180) *
+    Math.sin(dLon / 2) ** 2;
   return 6_371_000 * 2 * Math.asin(Math.sqrt(a));
 }
 
@@ -402,9 +402,9 @@ export function InspectionDrawer() {
   const wpIdx =
     telemetry.mission_seq >= 2
       ? Math.min(
-          Math.max(0, (activeMission?.waypoints.length ?? 1) - 1),
-          telemetry.mission_seq - 2
-        )
+        Math.max(0, (activeMission?.waypoints.length ?? 1) - 1),
+        telemetry.mission_seq - 2
+      )
       : 0;
   const targetWp = activeMission?.waypoints[wpIdx];
   const distToWpM =
@@ -412,11 +412,11 @@ export function InspectionDrawer() {
       ? haversineDistM(telemetry.lat, telemetry.lon, targetWp.lat, targetWp.lon)
       : telemetry.lat !== 0 && telemetry.home_lat !== 0
         ? haversineDistM(
-            telemetry.lat,
-            telemetry.lon,
-            telemetry.home_lat,
-            telemetry.home_lon
-          )
+          telemetry.lat,
+          telemetry.lon,
+          telemetry.home_lat,
+          telemetry.home_lon
+        )
         : 0;
   const vertSpeed = telemetry.sensors?.climb_ms ?? (
     history.length >= 2
@@ -491,11 +491,10 @@ export function InspectionDrawer() {
             }
           })
         }
-        className={`w-full py-1.5 px-3 rounded-lg text-xs font-semibold border flex items-center justify-center gap-2 transition-colors cursor-pointer ${
-          cameraFeedOn
+        className={`w-full py-1.5 px-3 rounded-lg text-xs font-semibold border flex items-center justify-center gap-2 transition-colors cursor-pointer ${cameraFeedOn
             ? "bg-emerald-500/20 text-emerald-200 border-emerald-500/45"
             : "bg-slate-900 hover:bg-slate-800 text-slate-200 border-cyan-500/25"
-        }`}
+          }`}
       >
         <Video className="w-3.5 h-3.5 text-cyan-400" />
         Camera Feed (Split View): {cameraFeedOn ? "ON (UDP 5600)" : "OFF"}
@@ -792,13 +791,12 @@ export function InspectionDrawer() {
             statusLogs.map((l, idx) => (
               <div
                 key={`${l.timestamp}-${idx}`}
-                className={`px-2 py-1 rounded border ${
-                  l.text.toLowerCase().includes("prearm") ||
-                  l.severity.includes("ERROR") ||
-                  l.severity.includes("CRITICAL")
+                className={`px-2 py-1 rounded border ${l.text.toLowerCase().includes("prearm") ||
+                    l.severity.includes("ERROR") ||
+                    l.severity.includes("CRITICAL")
                     ? "bg-rose-950/40 border-rose-500/35 text-rose-200"
                     : "bg-slate-950/70 border-slate-800 text-slate-300"
-                }`}
+                  }`}
               >
                 <span className="text-slate-500 mr-1.5">[{l.timestamp}]</span>
                 {l.text}
