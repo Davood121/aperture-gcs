@@ -62,8 +62,31 @@ function App() {
     const onOpenLicense = () => setLicenseOpen(true);
     window.addEventListener("aperture-open-license", onOpenLicense);
 
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const st = useGcsStore.getState();
+      if (e.key === "1") st.setActiveTab("tactical");
+      else if (e.key === "2") st.setActiveTab("sensors");
+      else if (e.key === "3") st.setActiveTab("parameters");
+      else if (e.key === "4") st.setActiveTab("replay");
+      else if (e.key === "5") st.setActiveTab("setup");
+      else if (e.key === "v" || e.key === "V") st.toggleVoice();
+      else if (e.key === "i" || e.key === "I") st.setDrawerOpen(!st.drawerOpen);
+    };
+    window.addEventListener("keydown", onKeyDown);
+
     return () => {
       window.removeEventListener("aperture-open-license", onOpenLicense);
+      window.removeEventListener("keydown", onKeyDown);
       if (unlistenTelemetry) unlistenTelemetry();
       if (unlistenAlerts) unlistenAlerts();
       if (unlistenMissionProgress) unlistenMissionProgress();
